@@ -10,7 +10,7 @@ An offline-first Windows desktop application for recording lottery ticket delive
 - **Day close:** calculate expected cash from opening cash and the day's recorded inflows/outflows. A variance requires a note. Closing blocks new daily entries until the owner reopens the day with a recorded reason.
 - **Reports:** review daily, weekly, monthly-to-date, or custom date ranges; download an Excel-compatible CSV or use the print dialog to save a PDF.
 - **Customer reminders:** prepare a balance reminder and open WhatsApp or SMS on the computer. The app does not send messages automatically.
-- **Languages:** English, Sinhala, Tamil, or English with Sinhala can be selected. Translations cover the main navigation and many workflow labels; some detailed forms and notices remain in English.
+- **Languages:** English and Sinhala can be selected. Translations cover the main navigation and many workflow labels; some detailed forms and notices remain in English.
 - **Offline use:** app records remain on this computer and continue to work without an online account or service.
 
 Supplier handover receipts currently store a receipt reference and the receiving representative's name; photo attachments are not implemented yet. Excel export is CSV rather than a native `.xlsx` workbook.

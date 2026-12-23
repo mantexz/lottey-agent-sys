@@ -62,8 +62,10 @@ import {
   reportDateRange,
   type ReportPeriod,
 } from "@/lib/reports";
+import { en } from "@/locales/en";
+import { si } from "@/locales/si";
 
-type Language = "en" | "si" | "ta" | "both";
+type Language = "en" | "si";
 type View = "today" | "sales" | "customers" | "purchases" | "winning" | "suppliers" | "cash" | "reports" | "settings";
 type Modal = "sale" | "purchase" | "return" | "payment" | "customer" | "winning" | "handover" | "supplierOpening" | "supplierPayment" | "deposit" | "expense" | null;
 
@@ -118,226 +120,15 @@ const EMPTY_DATA: AppData = {
   },
 };
 
-const copy = {
-  today: ["Today", "අද", "இன்று"],
-  sales: ["Sales", "විකුණුම්", "விற்பனை"],
-  customers: ["Customers", "ගනුදෙනුකරුවන්", "வாடிக்கையாளர்கள்"],
-  purchases: ["Purchases", "මිලදී ගැනීම්", "கொள்முதல்"],
-  settings: ["Settings", "සැකසුම්", "அமைப்புகள்"],
-  newSale: ["New sale", "නව අලෙවිය", "புதிய விற்பனை"],
-  addPurchase: ["Add purchase", "මිලදී ගැනීමක් එක් කරන්න", "கொள்முதலைச் சேர்க்க"],
-  receivePayment: ["Receive payment", "ගෙවීමක් ලබාගන්න", "பணம் பெறுக"],
-  onHand: ["Tickets on hand", "අතේ ඇති ටිකට්පත්", "கையிருப்பு சீட்டுகள்"],
-  customerDebt: ["Customers owe", "ගනුදෙනුකරුවන්ගෙන් ලැබිය යුතු", "வாடிக்கையாளர் நிலுவை"],
-  salesToday: ["Sales today", "අද විකුණුම්", "இன்றைய விற்பனை"],
-  cashIn: ["Cash collected", "ලැබුණු මුදල්", "பெற்ற பணம்"],
-} as const;
-
-const translatedText: Record<string, [string, string]> = {
-  "Workspace": ["කාර්යස්ථානය", "பணியிடம்"],
-  "WORKSPACE": ["කාර්යස්ථානය", "பணியிடம்"],
-  "Getting started": ["ආරම්භ කිරීම", "தொடங்குதல்"],
-  "Add your suppliers and first ticket delivery to begin.": ["ආරම්භ කිරීමට සැපයුම්කරුවන් සහ පළමු ටිකට් භාරගැනීම එක් කරන්න.", "தொடங்க வழங்குநர்களையும் முதல் சீட்டு விநியோகத்தையும் சேர்க்கவும்."],
-  "Set up workspace": ["කාර්යස්ථානය සකසන්න", "பணியிடத்தை அமைக்கவும்"],
-  "Offline desktop app": ["අන්තර්ජාල රහිත ඩෙස්ක්ටොප් යෙදුම", "ஆஃப்லைன் டெஸ்க்டாப் செயலி"],
-  "Good day": ["සුබ දවසක්", "இனிய நாள்"],
-  "A clear picture of your ticket business, all in one place.": ["ඔබගේ ටිකට් ව්‍යාපාරයේ තත්ත්වය එකම තැනකින් බලන්න.", "உங்கள் சீட்டு வணிகத்தின் நிலையை ஒரே இடத்தில் பாருங்கள்."],
-  "Recent sales": ["මෑත විකුණුම්", "சமீபத்திய விற்பனைகள்"],
-  "Your latest ticket activity": ["ඔබගේ මෑත ටිකට් ගනුදෙනු", "உங்கள் சமீபத்திய சீட்டு நடவடிக்கைகள்"],
-  "View all": ["සියල්ල බලන්න", "அனைத்தையும் காண்க"],
-  "At a glance": ["කෙටි සාරාංශය", "ஒரு பார்வையில்"],
-  "Balances that need your attention": ["අවධානය යොමු කළ යුතු ශේෂ", "கவனிக்க வேண்டிய நிலுவைகள்"],
-  "All clear for now": ["දැනට සියල්ල හරි", "இப்போது எல்லாம் சரி"],
-  "Customer balances will show here when credit is recorded.": ["ණය සටහන් කළ විට පාරිභෝගික ශේෂ මෙහි පෙන්වයි.", "கடன் பதிவு செய்யப்பட்டதும் வாடிக்கையாளர் நிலுவை இங்கே தோன்றும்."],
-  "Open customer accounts": ["පාරිභෝගික ගිණුම් විවෘත කරන්න", "வாடிக்கையாளர் கணக்குகளைத் திறக்கவும்"],
-  "Quick actions": ["ඉක්මන් ක්‍රියා", "விரைவு செயல்கள்"],
-  "Common tasks, one tap away": ["නිතර කරන කාර්යයන් එක් තට්ටුවකින්", "அடிக்கடி செய்யும் பணிகள் ஒரே தொடுதலில்"],
-  "Record tickets sold": ["විකුණු ටිකට් සටහන් කරන්න", "விற்ற சீட்டுகளைப் பதிவு செய்யவும்"],
-  "Update a customer balance": ["පාරිභෝගික ශේෂය යාවත්කාලීන කරන්න", "வாடிக்கையாளர் நிலுவையைப் புதுப்பிக்கவும்"],
-  "Log a supplier delivery": ["සැපයුම් භාරගැනීම සටහන් කරන්න", "வழங்குநர் விநியோகத்தைப் பதிவு செய்யவும்"],
-  "A SMALL TIP": ["කුඩා උපදෙසක්", "சிறு குறிப்பு"],
-  "Keep every delivery traceable.": ["සෑම භාරගැනීමක්ම සොයාගත හැකි ලෙස තබන්න.", "ஒவ்வொரு விநியோகத்தையும் கண்காணிக்கக்கூடியதாக வைத்திருங்கள்."],
-  "Record the supplier, draw date and serial range when tickets arrive. It makes stock checks much easier.": ["ටිකට් ලැබුණු විට සැපයුම්කරු, දිනුම් දිනය සහ අනුක්‍රමික අංක සටහන් කරන්න. එවිට තොග පරීක්ෂා කිරීම පහසු වේ.", "சீட்டுகள் வந்ததும் வழங்குநர், குலுக்கல் தேதி மற்றும் தொடர் எண்களைப் பதிவு செய்யுங்கள். கையிருப்பு சரிபார்ப்பு எளிதாகும்."],
-  "DAILY RECORD": ["දෛනික සටහන", "தினசரி பதிவு"],
-  "Every ticket sold, with its payment status.": ["විකුණු සෑම ටිකට්පතක්ම සහ ගෙවීම් තත්ත්වය.", "விற்கப்பட்ட ஒவ்வொரு சீட்டும் அதன் கட்டண நிலையுடன்."],
-  "No sales yet": ["තවම විකුණුම් නැත", "இன்னும் விற்பனை இல்லை"],
-  "Record a sale after adding tickets to stock.": ["තොගයට ටිකට් එක් කළ පසු විකුණුම සටහන් කරන්න.", "சீட்டுகளை கையிருப்பில் சேர்த்த பின் விற்பனையைப் பதிவு செய்யுங்கள்."],
-  "PEOPLE & CREDIT": ["පාරිභෝගිකයන් සහ ණය", "வாடிக்கையாளர்கள் மற்றும் கடன்"],
-  "See who owes what, record payments, and keep statements together.": ["හිඟ මුදල්, ගෙවීම් සහ ගිණුම් ප්‍රකාශ එකම තැනක බලන්න.", "யார் எவ்வளவு நிலுவை வைத்துள்ளனர், கட்டணங்கள் மற்றும் கணக்கு அறிக்கைகளைப் பாருங்கள்."],
-  "Add customer": ["පාරිභෝගිකයෙකු එක් කරන්න", "வாடிக்கையாளரைச் சேர்க்கவும்"],
-  "Search name or phone": ["නම හෝ දුරකථනය සොයන්න", "பெயர் அல்லது தொலைபேசியைத் தேடுங்கள்"],
-  "Total outstanding": ["මුළු ලැබිය යුතු මුදල", "மொத்த நிலுவை"],
-  "No matching customers": ["ගැළපෙන පාරිභෝගිකයන් නැත", "பொருந்தும் வாடிக்கையாளர்கள் இல்லை"],
-  "Try another name or phone number.": ["වෙනත් නමක් හෝ දුරකථන අංකයක් උත්සාහ කරන්න.", "வேறு பெயர் அல்லது தொலைபேசி எண்ணை முயற்சிக்கவும்."],
-  "No customers added": ["පාරිභෝගිකයන් එක් කර නැත", "வாடிக்கையாளர்கள் சேர்க்கப்படவில்லை"],
-  "Customers added during sales will also appear here.": ["විකුණුම් අතරතුර එක් කරන පාරිභෝගිකයන් ද මෙහි පෙන්වයි.", "விற்பனையின் போது சேர்க்கும் வாடிக்கையாளர்களும் இங்கே தோன்றுவர்."],
-  "Add a customer": ["පාරිභෝගිකයෙකු එක් කරන්න", "வாடிக்கையாளரைச் சேர்க்கவும்"],
-  "CUSTOMER": ["පාරිභෝගිකයා", "வாடிக்கையாளர்"],
-  "PHONE": ["දුරකථනය", "தொலைபேசி"],
-  "OPEN BALANCE": ["විවෘත ශේෂය", "திறந்த நிலுவை"],
-  "ACTIONS": ["ක්‍රියා", "செயல்கள்"],
-  "Payment": ["ගෙවීම", "கட்டணம்"],
-  "New sale": ["නව විකුණුම", "புதிய விற்பனை"],
-  "Balances are calculated from sales, opening balances, and payments. They are not overwritten when a payment is recorded.": ["ශේෂ ගණනය වන්නේ විකුණුම්, ආරම්භක ශේෂ සහ ගෙවීම් අනුවය. ගෙවීමක් සටහන් කළ විට ශේෂය මකා නැවත ලියන්නේ නැත.", "விற்பனை, தொடக்க நிலுவை மற்றும் கட்டணங்களிலிருந்து இருப்புகள் கணக்கிடப்படும். கட்டணம் பதிவு செய்யும்போது இருப்பு மேலெழுதப்படாது."],
-  "TICKET STOCK": ["ටිකට් තොගය", "சீட்டு கையிருப்பு"],
-  "Purchases & returns": ["මිලදී ගැනීම් සහ ආපසු භාරදීම්", "கொள்முதல் மற்றும் திருப்பி வழங்கல்"],
-  "Log deliveries from each supplier and record tickets returned.": ["සෑම සැපයුම්කරුවෙකුගෙන්ම ලැබුණු සහ ආපසු දුන් ටිකට් සටහන් කරන්න.", "ஒவ்வொரு வழங்குநரிடமிருந்தும் பெற்ற மற்றும் திருப்பிய சீட்டுகளைப் பதிவு செய்யுங்கள்."],
-  "Record return": ["ආපසු භාරදීම සටහන් කරන්න", "திருப்பியதைப் பதிவு செய்யவும்"],
-  "No deliveries recorded": ["භාරගැනීම් සටහන් කර නැත", "விநியோகங்கள் பதிவு செய்யப்படவில்லை"],
-  "Enter the actual supplier cost and serial range from the delivery. Values are not pre-filled.": ["භාරදීමේ සැබෑ සැපයුම් මිල සහ අනුක්‍රමික අංක ඇතුළත් කරන්න. අගයන් අනුමාන කර පුරවා නැත.", "வழங்குநரின் உண்மையான விலை மற்றும் தொடர் எண்களை உள்ளிடுங்கள். மதிப்புகள் முன்கூட்டியே நிரப்பப்படவில்லை."],
-  "Add first delivery": ["පළමු භාරගැනීම එක් කරන්න", "முதல் விநியோகத்தைச் சேர்க்கவும்"],
-  "PRIZE CONTROL": ["ජයග්‍රාහී ටිකට් පාලනය", "பரிசுச் சீட்டு கட்டுப்பாடு"],
-  "Winning tickets": ["ජයග්‍රාහී ටිකට්", "வெற்றிச் சீட்டுகள்"],
-  "Track each serial from receipt to confirmed credit. Unconfirmed tickets never reduce customer debt.": ["සෑම අනුක්‍රමික අංකයක්ම ලැබීමේ සිට තහවුරු කළ බැර කිරීම දක්වා සටහන් කරන්න. තහවුරු නොකළ ටිකට් පාරිභෝගික ණය අඩු නොකරයි.", "ஒவ்வொரு தொடர் எண்ணையும் பெற்றதிலிருந்து உறுதிப்படுத்தப்பட்ட வரவு வரை கண்காணிக்கவும். உறுதிப்படுத்தாத சீட்டுகள் வாடிக்கையாளர் கடனை குறைக்காது."],
-  "Record ticket": ["ටිකට් සටහන් කරන්න", "சீட்டைப் பதிவு செய்யவும்"],
-  "No winning tickets recorded": ["ජයග්‍රාහී ටිකට් සටහන් කර නැත", "வெற்றிச் சீட்டுகள் பதிவு செய்யப்படவில்லை"],
-  "Record the draw, ticket serial, customer, and confirmed prize amount.": ["දිනුම් අංකය, ටිකට් අනුක්‍රමික අංකය, පාරිභෝගිකයා සහ තහවුරු කළ ත්‍යාගය සටහන් කරන්න.", "குலுக்கல் எண், சீட்டு தொடர் எண், வாடிக்கையாளர் மற்றும் உறுதிப்படுத்திய பரிசுத் தொகையைப் பதிவு செய்யுங்கள்."],
-  "SUPPLIER LEDGERS": ["සැපයුම්කරු ලෙජර", "வழங்குநர் பேரேடுகள்"],
-  "Supplier accounts": ["සැපයුම්කරු ගිණුම්", "வழங்குநர் கணக்குகள்"],
-  "Balances are calculated from opening amounts, deliveries, returns, payments, deposits, and credited prizes.": ["ශේෂ ගණනය වන්නේ ආරම්භක මුදල්, භාරගැනීම්, ආපසු දීම්, ගෙවීම්, තැන්පතු සහ බැර කළ ත්‍යාග අනුවය.", "தொடக்கத் தொகைகள், விநியோகங்கள், திருப்பல்கள், கட்டணங்கள், வைப்புகள் மற்றும் வரவு வைக்கப்பட்ட பரிசுகளிலிருந்து இருப்புகள் கணக்கிடப்படும்."],
-  "Opening balance": ["ආරම්භක ශේෂය", "தொடக்க இருப்பு"],
-  "Cash payment": ["මුදල් ගෙවීම", "பணக் கட்டணம்"],
-  "No suppliers set up": ["සැපයුම්කරුවන් සකසා නැත", "வழங்குநர்கள் அமைக்கப்படவில்லை"],
-  "Add your supplier names in Settings before recording supplier balances or payments.": ["සැපයුම් ශේෂ හෝ ගෙවීම් සටහන් කිරීමට පෙර සැකසුම් තුළ සැපයුම්කරුවන් එක් කරන්න.", "வழங்குநர் இருப்பு அல்லது கட்டணங்களை பதிவு செய்வதற்கு முன் அமைப்புகளில் வழங்குநர் பெயர்களைச் சேர்க்கவும்."],
-  "Open settings": ["සැකසුම් විවෘත කරන්න", "அமைப்புகளைத் திறக்கவும்"],
-  "CASH CONTROL": ["මුදල් පාලනය", "பணக் கட்டுப்பாடு"],
-  "Bank & day close": ["බැංකු සහ දින අවසන් කිරීම", "வங்கி மற்றும் நாள் முடிப்பு"],
-  "Record deposits and expenses, then compare expected cash with the physical count.": ["තැන්පතු සහ වියදම් සටහන් කර, බලාපොරොත්තු මුදල සැබෑ ගණනය සමඟ සසඳන්න.", "வைப்புகள் மற்றும் செலவுகளைப் பதிவு செய்து, எதிர்பார்க்கும் பணத்தை கையிருப்பு எண்ணிக்கையுடன் ஒப்பிடுங்கள்."],
-  "Record expense": ["වියදම සටහන් කරන්න", "செலவைப் பதிவு செய்யவும்"],
-  "Add deposit": ["තැන්පතුවක් එක් කරන්න", "வைப்பைச் சேர்க்கவும்"],
-  "BUSINESS SUMMARY": ["ව්‍යාපාර සාරාංශය", "வணிகச் சுருக்கம்"],
-  "Reports": ["වාර්තා", "அறிக்கைகள்"],
-  "Review ticket movement, customer credit, supplier debt, and estimated operating results.": ["ටිකට් ගමනාගමනය, පාරිභෝගික ණය, සැපයුම්කරු ණය සහ ඇස්තමේන්තුගත ප්‍රතිඵල සමාලෝචනය කරන්න.", "சீட்டு இயக்கம், வாடிக்கையாளர் கடன், வழங்குநர் நிலுவை மற்றும் மதிப்பிடப்பட்ட செயல்பாட்டு முடிவுகளைப் பாருங்கள்."],
-  "Save as PDF": ["PDF ලෙස සුරකින්න", "PDF ஆகச் சேமிக்கவும்"],
-  "Export Excel / CSV": ["Excel / CSV අපනයනය කරන්න", "Excel / CSV ஏற்றுமதி"],
-  "Daily": ["දෛනික", "தினசரி"],
-  "Weekly (7 days)": ["සතිපතා (දින 7)", "வாராந்திரம் (7 நாட்கள்)"],
-  "Month to date": ["මාසය අද දක්වා", "மாதம் இன்று வரை"],
-  "Ending date": ["අවසන් දිනය", "முடிவு தேதி"],
-  "Selected dates": ["තෝරාගත් දිනයන්", "தேர்ந்தெடுத்த தேதிகள்"],
-  "Ticket movement": ["ටිකට් ගමනාගමනය", "சீட்டு இயக்கம்"],
-  "Tickets bought": ["මිලදී ගත් ටිකට්", "வாங்கிய சீட்டுகள்"],
-  "Tickets sold": ["විකුණු ටිකට්", "விற்ற சீட்டுகள்"],
-  "Tickets returned": ["ආපසු දුන් ටිකට්", "திருப்பிய சீட்டுகள்"],
-  "Remaining stock": ["ඉතිරි තොගය", "மீதமுள்ள கையிருப்பு"],
-  "No claim limit is assumed.": ["ත්‍යාග සීමාවක් අනුමාන කර නැත.", "பரிசு வரம்பு எதுவும் கருதப்படவில்லை."],
-  "Settings": ["සැකසුම්", "அமைப்புகள்"],
-  "Ticket selling price": ["ටිකට් විකුණුම් මිල", "சீட்டு விற்பனை விலை"],
-  "Suppliers & terms": ["සැපයුම්කරුවන් සහ කොන්දේසි", "வழங்குநர்கள் மற்றும் நிபந்தனைகள்"],
-  "Banks & prize limit": ["බැංකු සහ ත්‍යාග සීමාව", "வங்கிகள் மற்றும் பரிசு வரம்பு"],
-  "Language": ["භාෂාව", "மொழி"],
-  "English + Sinhala": ["ඉංග්‍රීසි + සිංහල", "ஆங்கிலம் + சிங்களம்"],
-  "Maximum prize accepted": ["පිළිගන්නා උපරිම ත්‍යාගය", "ஏற்கும் அதிகபட்ச பரிசு"],
-  "Customer name": ["පාරිභෝගික නම", "வாடிக்கையாளர் பெயர்"],
-  "Phone": ["දුරකථනය", "தொலைபேசி"],
-  "Lottery": ["ලොතරැයිය", "லாட்டரி"],
-  "Draw date": ["දිනුම් දිනය", "குலுக்கல் தேதி"],
-  "Number of tickets": ["ටිකට් ගණන", "சீட்டுகளின் எண்ணிக்கை"],
-  "Paid now": ["දැන් ගෙවා ඇත", "இப்போது செலுத்தியது"],
-  "Part paid": ["කොටසක් ගෙවා ඇත", "பகுதி செலுத்தியது"],
-  "Credit": ["ණය", "கடன்"],
-  "Save record": ["සටහන සුරකින්න", "பதிவைச் சேமிக்கவும்"],
-  "Cancel": ["අවලංගු කරන්න", "ரத்துசெய்"],
-  "Supplier / higher agent": ["සැපයුම්කරු / ඉහළ නියෝජිතයා", "வழங்குநர் / மேல் முகவர்"],
-  "Quantity received": ["ලැබුණු ප්‍රමාණය", "பெற்ற அளவு"],
-  "Actual unit cost": ["සැබෑ ඒකක පිරිවැය", "உண்மையான அலகு செலவு"],
-  "Customer": ["පාරිභෝගිකයා", "வாடிக்கையாளர்"],
-  "Amount received": ["ලැබුණු මුදල", "பெற்ற தொகை"],
-  "Opening cash": ["ආරම්භක මුදල්", "தொடக்கப் பணம்"],
-  "Physical cash count": ["සැබෑ මුදල් ගණනය", "கையிருப்பு பண எண்ணிக்கை"],
-  "Variance note": ["වෙනස පිළිබඳ සටහන", "வேறுபாடு குறிப்பு"],
-  "Close business day": ["ව්‍යාපාර දිනය වසන්න", "வணிக நாளை முடிக்கவும்"],
-  "Record a sale": ["විකුණුමක් සටහන් කරන්න", "விற்பனையைப் பதிவு செய்யவும்"],
-  "Bank & cash": ["බැංකු සහ මුදල්", "வங்கி மற்றும் பணம்"],
-  "Close day": ["දිනය වසන්න", "நாளை முடிக்கவும்"],
-  "Save settings": ["සැකසුම් සුරකින්න", "அமைப்புகளைச் சேமிக்கவும்"],
-  "Current customer debt": ["දැනට පාරිභෝගික ණය", "தற்போதைய வாடிக்கையாளர் கடன்"],
-  "Current supplier debt": ["දැනට සැපයුම්කරුට ගෙවිය යුතු", "தற்போதைய வழங்குநர் நிலுவை"],
-  "Lottery agent desk": ["ලොතරැයි නියෝජිත කාර්යාලය", "லாட்டரி முகவர் மேசை"],
-  "Lottery business": ["ලොතරැයි ව්‍යාපාරය", "லாட்டரி வணிகம்"],
-  "Saved on this computer": ["මෙම පරිගණකයේ සුරකියි", "இந்தக் கணினியில் சேமிக்கப்படுகிறது"],
-  "Sales": ["විකුණුම්", "விற்பனை"],
-  "A prize only reduces a customer balance after supplier or board credit is confirmed. Large prizes above your configured limit are referred to the board.": ["සැපයුම්කරු හෝ මණ්ඩලය තහවුරු කළ පසු පමණක් ත්‍යාගය පාරිභෝගික ශේෂය අඩු කරයි. සීමාව ඉක්මවන ත්‍යාග මණ්ඩලයට යොමු කෙරේ.", "வழங்குநர் அல்லது வாரியம் உறுதிப்படுத்திய பிறகே பரிசு வாடிக்கையாளர் நிலுவையைக் குறைக்கும். வரம்பை மீறும் பரிசுகள் வாரியத்துக்கு அனுப்பப்படும்."],
-  "Expected cash in hand": ["අතේ තිබිය යුතු මුදල", "கையிலிருக்க வேண்டிய பணம்"],
-  "Set opening cash": ["ආරම්භක මුදල සකසන්න", "தொடக்கப் பணத்தை அமைக்கவும்"],
-  "Opening + collected − outgoings": ["ආරම්භක මුදල + ලැබීම් − පිටවීම්", "தொடக்கம் + வசூல் − வெளியேற்றம்"],
-  "Bank deposits today": ["අද බැංකු තැන්පතු", "இன்றைய வங்கி வைப்புகள்"],
-  "Counted once as cash leaving": ["මුදල් පිටවීමක් ලෙස එක් වරක් ගණනය වේ", "பணம் வெளியேறியதாக ஒருமுறை கணக்கிடப்படும்"],
-  "Cash expenses today": ["අද මුදල් වියදම්", "இன்றைய பணச் செலவுகள்"],
-  "Including prize change paid": ["ත්‍යාග ඉතිරි මුදල් ගෙවීම් ඇතුළුව", "பரிசு மீதித் தொகை செலுத்தியதும் உட்பட"],
-  "Bank accounts": ["බැංකු ගිණුම්", "வங்கி கணக்குகள்"],
-  "Configured in Settings": ["සැකසුම් තුළ සකසා ඇත", "அமைப்புகளில் அமைக்கப்பட்டுள்ளது"],
-  "Day closed": ["දිනය වසා ඇත", "நாள் முடிக்கப்பட்டது"],
-  "Reopen day": ["දිනය නැවත විවෘත කරන්න", "நாளை மீண்டும் திறக்கவும்"],
-  "End-of-day cash count": ["දවස අවසානයේ මුදල් ගණනය", "நாள் முடிவு பண எண்ணிக்கை"],
-  "Enter counted opening cash": ["ගණන් කළ ආරම්භක මුදල ඇතුළත් කරන්න", "எண்ணிய தொடக்கப் பணத்தை உள்ளிடுங்கள்"],
-  "Count the cash in hand": ["අතේ ඇති මුදල් ගණන් කරන්න", "கையிலுள்ள பணத்தை எண்ணுங்கள்"],
-  "Required if count differs": ["ගණනය වෙනස් නම් අනිවාර්යයි", "எண்ணிக்கை மாறினால் அவசியம்"],
-  "Explain any shortage or excess": ["අඩුව හෝ වැඩිවීම පැහැදිලි කරන්න", "பற்றாக்குறை அல்லது அதிகத்தை விளக்குங்கள்"],
-  "Closing locks today's sales, payments, deposits, and expenses. Reopening requires an owner reason.": ["දිනය වැසූ විට අද විකුණුම්, ගෙවීම්, තැන්පතු සහ වියදම් අගුළු දමයි. නැවත විවෘත කිරීමට හිමිකරුගේ හේතුවක් අවශ්‍යයි.", "நாள் முடித்ததும் இன்றைய விற்பனை, கட்டணம், வைப்புகள், செலவுகள் பூட்டப்படும். மீண்டும் திறக்க உரிமையாளரின் காரணம் தேவை."],
-  "Ticket counts cover recorded purchases through the selected period end.": ["තෝරාගත් කාලසීමාව අවසානය දක්වා සටහන් කළ මිලදී ගැනීම් ටිකට් ගණනට ඇතුළත් වේ.", "தேர்ந்தெடுத்த கால முடிவு வரை பதிவு செய்யப்பட்ட கொள்முதல்கள் சீட்டு எண்ணிக்கையில் சேர்க்கப்படும்."],
-  "Received during this period": ["මෙම කාලය තුළ ලැබුණු", "இந்தக் காலத்தில் பெற்றவை"],
-  "Sold during this period": ["මෙම කාලය තුළ විකුණු", "இந்தக் காலத்தில் விற்றவை"],
-  "Returned during this period": ["මෙම කාලය තුළ ආපසු දුන්", "இந்தக் காலத்தில் திருப்பியவை"],
-  "Opening stock": ["ආරම්භක තොගය", "தொடக்க கையிருப்பு"],
-  "Sales, cash & operating result": ["විකුණුම්, මුදල් සහ මෙහෙයුම් ප්‍රතිඵලය", "விற்பனை, பணம் மற்றும் செயல்பாட்டு முடிவு"],
-  "Commission is shown separately; it is not added into the profit estimate.": ["කොමිස් මුදල වෙනම පෙන්වයි; ලාභ ඇස්තමේන්තුවට එකතු කර නැත.", "கமிஷன் தனியாகக் காட்டப்படுகிறது; லாப மதிப்பீட்டில் சேர்க்கப்படவில்லை."],
-  "Ticket sales": ["ටිකට් විකුණුම්", "சீட்டு விற்பனை"],
-  "Credit given": ["දුන් ණය", "வழங்கிய கடன்"],
-  "Money collected": ["එකතු කළ මුදල්", "வசூலித்த பணம்"],
-  "Sold ticket cost": ["විකුණු ටිකට් පිරිවැය", "விற்ற சீட்டின் செலவு"],
-  "Recorded commission": ["සටහන් කළ කොමිස්", "பதிவு செய்த கமிஷன்"],
-  "Cash expenses": ["මුදල් වියදම්", "பணச் செலவுகள்"],
-  "Estimated operating result": ["ඇස්තමේන්තුගත මෙහෙයුම් ප්‍රතිඵලය", "மதிப்பிடப்பட்ட செயல்பாட்டு முடிவு"],
-  "Ticket counts by lottery": ["ලොතරැයිය අනුව ටිකට් ගණන", "லாட்டரி வாரியான சீட்டு எண்ணிக்கை"],
-  "Open": ["විවෘතයි", "திறந்தது"],
-  "Transactions recorded within the selected period.": ["තෝරාගත් කාලසීමාව තුළ සටහන් කළ ගනුදෙනු.", "தேர்ந்தெடுத்த காலத்தில் பதிவு செய்த பரிவர்த்தனைகள்."],
-  "Estimated stock remaining": ["ඇස්තමේන්තුගත ඉතිරි තොගය", "மதிப்பிடப்பட்ட மீதிக் கையிருப்பு"],
-  "Estimate formula: ticket sales − allocated cost of tickets sold − recorded expenses. Commission is separate because its accounting treatment has not been confirmed.": ["ඇස්තමේන්තුව: ටිකට් විකුණුම් − විකුණු ටිකට්වල පිරිවැය − සටහන් කළ වියදම්. ගිණුම්කරණ ක්‍රමය තහවුරු නොකළ නිසා කොමිස් වෙනම පෙන්වයි.", "மதிப்பீடு: சீட்டு விற்பனை − விற்ற சீட்டுகளின் செலவு − பதிவு செய்த செலவுகள். கணக்கியல் முறை உறுதி செய்யப்படாததால் கமிஷன் தனியாக உள்ளது."],
-  "Set your selling prices and record supplier terms only when confirmed.": ["විකුණුම් මිල සකසා තහවුරු කළ සැපයුම් කොන්දේසි පමණක් සටහන් කරන්න.", "விற்பனை விலைகளை அமைத்து உறுதிப்படுத்திய வழங்குநர் நிபந்தனைகளை மட்டும் பதிவு செய்யுங்கள்."],
-  "Effective for new sales; old sales keep their recorded amount.": ["නව විකුණුම් සඳහා බලපැවෙයි; පැරණි විකුණුම්වල සටහන් කළ මුදල එලෙසම පවතී.", "புதிய விற்பனைக்கு மட்டும் பொருந்தும்; பழைய விற்பனையின் தொகை மாறாது."],
-  "The current selling price starts at LKR 40 as you specified. Change it here when needed.": ["ඔබ සඳහන් කළ පරිදි ආරම්භක විකුණුම් මිල රු. 40යි. අවශ්‍ය විට මෙහි වෙනස් කරන්න.", "நீங்கள் கூறியபடி தொடக்க விற்பனை விலை LKR 40. தேவையானால் இங்கே மாற்றவும்."],
-  "Costs, commissions, and return cutoffs are not assumed.": ["පිරිවැය, කොමිස් සහ ආපසු භාරදීමේ වේලාව අනුමාන කර නැත.", "செலவு, கமிஷன் மற்றும் திருப்பும் நேரம் கருதப்படவில்லை."],
-  "Add supplier": ["සැපයුම්කරු එක් කරන්න", "வழங்குநரைச் சேர்க்கவும்"],
-  "Supplier / higher agent name": ["සැපයුම්කරු / ඉහළ නියෝජිතයාගේ නම", "வழங்குநர் / மேல் முகவர் பெயர்"],
-  "Choose supplier to set terms": ["කොන්දේසි සකස් කිරීමට සැපයුම්කරු තෝරන්න", "நிபந்தனைகளை அமைக்க வழங்குநரைத் தேர்ந்தெடுக்கவும்"],
-  "Select a supplier": ["සැපයුම්කරුවෙකු තෝරන්න", "வழங்குநரைத் தேர்ந்தெடுக்கவும்"],
-  "Actual supplier cost": ["සැබෑ සැපයුම්කරු පිරිවැය", "உண்மையான வழங்குநர் செலவு"],
-  "per ticket": ["ටිකට් එකකට", "ஒரு சீட்டுக்கு"],
-  "Leave blank until confirmed": ["තහවුරු කරන තෙක් හිස්ව තබන්න", "உறுதி செய்யும் வரை காலியாக விடவும்"],
-  "Commission": ["කොමිස්", "கமிஷன்"],
-  "Return cutoff": ["ආපසු භාරදීමේ අවසන් වේලාව", "திருப்பும் கடைசி நேரம்"],
-  "Local time": ["දේශීය වේලාව", "உள்ளூர் நேரம்"],
-  "Enter each supplier's actual terms after confirming them. A return without a configured cutoff asks you to confirm before recording.": ["සෑම සැපයුම්කරුගේම කොන්දේසි තහවුරු කර පසුව ඇතුළත් කරන්න. ආපසු භාරදීමේ වේලාවක් සකසා නැත්නම් සටහන් කිරීමට පෙර තහවුරු කිරීමක් අසයි.", "ஒவ்வொரு வழங்குநரின் நிபந்தனைகளையும் உறுதிசெய்து பதிவு செய்யுங்கள். திருப்பும் நேரம் அமைக்கப்படாவிட்டால் பதிவு செய்வதற்கு முன் உறுதி கேட்கப்படும்."],
-  "Configure accounts for deposits and the maximum prize you accept.": ["තැන්පතු ගිණුම් සහ පිළිගන්නා උපරිම ත්‍යාගය සකසන්න.", "வைப்பு கணக்குகளையும் ஏற்கும் அதிகபட்ச பரிசையும் அமைக்கவும்."],
-  "Add bank account": ["බැංකු ගිණුමක් එක් කරන්න", "வங்கி கணக்கைச் சேர்க்கவும்"],
-  "Bank and account name": ["බැංකුව සහ ගිණුමේ නම", "வங்கி மற்றும் கணக்குப் பெயர்"],
-  "Set before recording prizes": ["ත්‍යාග සටහන් කිරීමට පෙර සකසන්න", "பரிசுகளைப் பதிவு செய்வதற்கு முன் அமைக்கவும்"],
-  "Prizes above your limit are referred to the board. A winning ticket does not change customer or supplier balances until it is confirmed as credited.": ["ඔබගේ සීමාවට වැඩි ත්‍යාග මණ්ඩලයට යොමු කෙරේ. බැර කිරීම තහවුරු වන තුරු ජයග්‍රාහී ටිකට් පාරිභෝගික හෝ සැපයුම්කරු ශේෂ වෙනස් නොකරයි.", "உங்கள் வரம்பை மீறும் பரிசுகள் வாரியத்துக்கு அனுப்பப்படும். வரவு உறுதி செய்யப்படும் வரை வெற்றிச் சீட்டு வாடிக்கையாளர் அல்லது வழங்குநர் நிலுவையை மாற்றாது."],
-  "Choose English, Sinhala, Tamil, or English with Sinhala on the screen.": ["තිරයේ ඉංග්‍රීසි, සිංහල, දෙමළ හෝ ඉංග්‍රීසි සහ සිංහල තෝරන්න.", "திரையில் ஆங்கிலம், சிங்களம், தமிழ் அல்லது ஆங்கிலம் மற்றும் சிங்களத்தைத் தேர்ந்தெடுக்கவும்."],
-  "Your data stays in a local SQLite database on this computer.": ["ඔබගේ දත්ත මෙම පරිගණකයේ SQLite දත්ත ගබඩාවේ පවතී.", "உங்கள் தரவு இந்தக் கணினியின் SQLite தரவுத்தளத்தில் சேமிக்கப்படுகிறது."],
-  "Create backup": ["උපස්ථයක් සාදන්න", "காப்புப்பிரதி உருவாக்கவும்"],
-  "Bank deposit": ["බැංකු තැන්පතුව", "வங்கி வைப்பு"],
-  "Report start": ["වාර්තා ආරම්භය", "அறிக்கை தொடக்கம்"],
-  "Lottery Agent Business Report": ["ලොතරැයි ව්‍යාපාර වාර්තාව", "லாட்டரி வணிக அறிக்கை"],
-  "Select a customer": ["පාරිභෝගිකයෙකු තෝරන්න", "வாடிக்கையாளரைத் தேர்ந்தெடுக்கவும்"],
-  "Select a lottery": ["ලොතරැයියක් තෝරන්න", "லாட்டரியைத் தேர்ந்தெடுக்கவும்"],
-  "Set the maximum prize you accept in Settings before recording a winning ticket.": ["ජයග්‍රාහී ටිකට් සටහන් කිරීමට පෙර සැකසුම් තුළ පිළිගන්නා උපරිම ත්‍යාගය සකසන්න.", "வெற்றிச் சீட்டைப் பதிவு செய்வதற்கு முன் அமைப்புகளில் ஏற்கும் அதிகபட்ச பரிசை அமைக்கவும்."],
-};
-
-function tx(language: Language, english: string) {
-  const translation = translatedText[english];
-  if (!translation) return english;
-  if (language === "si") return translation[0];
-  if (language === "ta") return translation[1];
-  return language === "both" ? `${english} · ${translation[0]}` : english;
+function tx(language: Language, key: string, values: Record<string, string | number> = {}) {
+  const messages = language === "si" ? si : en;
+  const message = messages[key] ?? key;
+  return message.replace(/\{(\w+)\}/g, (placeholder, name: string) => String(values[name] ?? placeholder));
 }
 
-function label(key: keyof typeof copy, language: Language) {
-  const [english, sinhala, tamil] = copy[key];
-  if (language === "si") return sinhala;
-  if (language === "ta") return tamil;
-  return language === "both" ? `${english} · ${sinhala}` : english;
+function label(key: string, language: Language) {
+  const messages = language === "si" ? si : en;
+  return messages[key] ?? key;
 }
 
 function todayString() {
@@ -504,7 +295,7 @@ export default function Home() {
     let active = true;
     try {
       const savedLanguage = localStorage.getItem(LANGUAGE_KEY) as Language | null;
-      if (savedLanguage === "en" || savedLanguage === "si" || savedLanguage === "ta" || savedLanguage === "both") {
+      if (savedLanguage === "en" || savedLanguage === "si") {
         setLanguage(savedLanguage);
       }
     } catch {
@@ -1033,11 +824,7 @@ export default function Home() {
     const amount = formatLkr(balance);
     const message = language === "si"
       ? `ආයුබෝවන් ${customer.name}, ඔබගේ ලොතරැයි ටිකට්පත් හිඟ මුදල ${amount}කි. ස්තුතියි.`
-      : language === "ta"
-        ? `வணக்கம் ${customer.name}, உங்கள் லாட்டரி சீட்டு நிலுவை ${amount}. நன்றி.`
-        : language === "both"
-          ? `Hello ${customer.name}, your lottery ticket balance is ${amount}. ආයුබෝවන්, ඔබගේ ලොතරැයි ටිකට්පත් හිඟ මුදල ${amount}කි.`
-          : `Hello ${customer.name}, this is a friendly reminder that your lottery ticket balance is ${amount}. Thank you.`;
+      : `Hello ${customer.name}, this is a friendly reminder that your lottery ticket balance is ${amount}. Thank you.`;
     const url = method === "whatsapp"
       ? `https://wa.me/${phone}?text=${encodeURIComponent(message)}`
       : `sms:+${phone}?body=${encodeURIComponent(message)}`;
@@ -1382,12 +1169,12 @@ export default function Home() {
   };
 
   return (
-    <main className="app-shell">
+    <main className="app-shell" lang={language}>
       <aside className={`sidebar ${mobileMenuOpen ? "sidebar-open" : ""}`}>
         <div className="brand">
           <div className="brand-mark"><Ticket size={21} strokeWidth={2.4} /></div>
           <div><strong>TicketLedger</strong><span>{tx(language, "Lottery agent desk")}</span></div>
-          <button className="mobile-close icon-button" onClick={() => setMobileMenuOpen(false)} aria-label="Close menu"><X size={19} /></button>
+          <button className="mobile-close icon-button" onClick={() => setMobileMenuOpen(false)} aria-label={tx(language, "Close menu")}><X size={19} /></button>
         </div>
         <div className="agency-picker">
           <div className="agency-avatar">A</div>
@@ -1395,7 +1182,7 @@ export default function Home() {
           <ChevronDown size={15} />
         </div>
         <div className="nav-label">{tx(language, "WORKSPACE")}</div>
-        <nav className="main-nav" aria-label="Main navigation">
+        <nav className="main-nav" aria-label={tx(language, "Main navigation")}>
           {navItems.map(({ id, title, icon: Icon }) => (
             <button key={id} onClick={() => navigate(id)} className={`nav-item ${view === id ? "nav-active" : ""}`}>
               <Icon size={18} strokeWidth={1.8} /><span>{title}</span>
@@ -1404,100 +1191,82 @@ export default function Home() {
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <div className="help-card">
+          {(data.settings.suppliers.length === 0 || data.purchases.length === 0) && <div className="help-card">
             <div className="help-icon"><CircleHelp size={17} /></div>
             <strong>{tx(language, "Getting started")}</strong>
             <span>{tx(language, "Add your suppliers and first ticket delivery to begin.")}</span>
             <button onClick={() => navigate("settings")}>{tx(language, "Set up workspace")} <ArrowUpRight size={14} /></button>
-          </div>
+          </div>}
           <div className="profile-row">
             <div className="profile-avatar">O</div>
-            <div className="profile-copy"><strong>Desktop app</strong><span>Local computer</span></div>
+            <div className="profile-copy"><strong>{tx(language, "Desktop app")}</strong><span>{tx(language, "Local computer")}</span></div>
             <ChevronDown size={15} />
           </div>
         </div>
       </aside>
-      {mobileMenuOpen && <button className="sidebar-backdrop" onClick={() => setMobileMenuOpen(false)} aria-label="Close navigation" />}
+      {mobileMenuOpen && <button className="sidebar-backdrop" onClick={() => setMobileMenuOpen(false)} aria-label={tx(language, "Close menu")} />}
 
       <section className="main-area">
-        <header className="topbar">
-          <button className="mobile-menu icon-button" onClick={() => setMobileMenuOpen(true)} aria-label="Open menu"><Menu size={21} /></button>
+        <header className={`topbar ${view === "today" ? "today-topbar" : ""}`}>
+          <button className="mobile-menu icon-button" onClick={() => setMobileMenuOpen(true)} aria-label={tx(language, "Open menu")}><Menu size={21} /></button>
           <div className="breadcrumb"><span>{tx(language, "Workspace")}</span><span className="crumb-slash">/</span><strong>{pageTitle}</strong></div>
           <div className="topbar-actions">
             <div className="language-control">
               <Languages size={16} />
-              <select aria-label="Screen language" value={language} onChange={(event) => setLanguage(event.target.value as Language)}>
+              <select aria-label={tx(language, "Screen language")} value={language} onChange={(event) => setLanguage(event.target.value as Language)}>
                 <option value="en">English</option>
                 <option value="si">සිංහල</option>
-                <option value="ta">தமிழ்</option>
-                <option value="both">English + Sinhala</option>
               </select>
             </div>
-            <span className="preview-pill"><span /> {tx(language, "Offline desktop app")}</span>
           </div>
         </header>
 
         <div className="page-content">
           {view === "today" && (
             <>
-              <div className="welcome-row">
+              <div className="welcome-row today-heading">
                 <div>
-                  <div className="eyebrow"><span className="eyebrow-line" /> {new Date().toLocaleDateString("en-LK", { weekday: "long", day: "numeric", month: "long" })}</div>
-                  <h1>{tx(language, "Good day")}<span className="heading-period">.</span></h1>
-                  <p className="page-subtitle">{tx(language, "A clear picture of your ticket business, all in one place.")}</p>
+                  <h1>{label("today", language)}</h1>
+                  <p className="today-date">{new Date().toLocaleDateString(language === "si" ? "si-LK" : "en-LK", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
                 </div>
                 <div className="primary-actions">
-                  <button className={buttonClass("secondary")} onClick={() => setModal("purchase")}><Plus size={17} /> {label("addPurchase", language)}</button>
                   <button className={buttonClass("primary")} onClick={() => setModal("sale")}><Plus size={18} /> {label("newSale", language)}</button>
+                  <button className={buttonClass("secondary")} onClick={() => setModal("purchase")}><Plus size={17} /> {label("addPurchase", language)}</button>
+                  <button className={buttonClass("secondary")} onClick={() => setModal("payment")}><Plus size={17} /> {label("receivePayment", language)}</button>
                 </div>
               </div>
 
-              <div className="metric-grid">
-                <MetricCard title={label("salesToday", language)} value={formatLkr(todaySales)} caption={`${data.sales.filter((sale) => localDateKey(sale.createdAt) === todayString()).length} sales recorded`} icon={ArrowUpRight} color="violet" />
-                <MetricCard title={label("customerDebt", language)} value={formatLkr(totalCustomerDebt)} caption={`${data.customers.filter((customer) => balanceFor(data, customer.id) > 0).length} customers with a balance`} icon={Users} color="amber" />
-                <MetricCard title={label("onHand", language)} value={String(activeDrawStock)} caption="Across recorded NLB and DLB draws" icon={Ticket} color="green" />
-                <MetricCard title={label("cashIn", language)} value={formatLkr(todayCash)} caption="Sales paid + customer payments" icon={Banknote} color="blue" />
+              <div className="metric-grid today-metric-grid">
+                <MetricCard title={label("salesToday", language)} value={formatLkr(todaySales)} caption={tx(language, "Sales recorded: {count}", { count: data.sales.filter((sale) => localDateKey(sale.createdAt) === todayString()).length })} icon={ArrowUpRight} color="violet" />
+                <MetricCard title={label("cashIn", language)} value={formatLkr(todayCash)} caption={tx(language, "Sales paid + customer payments")} icon={Banknote} color="blue" />
+                <MetricCard title={label("customerDebt", language)} value={formatLkr(totalCustomerDebt)} caption={tx(language, "Customers with a balance: {count}", { count: data.customers.filter((customer) => balanceFor(data, customer.id) > 0).length })} icon={Users} color="amber" />
+                <MetricCard title={label("onHand", language)} value={String(activeDrawStock)} caption={tx(language, "Across recorded NLB and DLB draws")} icon={Ticket} color="green" />
               </div>
 
-              <div className="content-grid">
-                <section className="panel sales-panel">
+              <div className="content-grid today-content-grid">
+                <section className="panel sales-panel recent-sales-panel">
                   <div className="panel-heading">
                     <div><h2>{tx(language, "Recent sales")}</h2><p>{tx(language, "Your latest ticket activity")}</p></div>
                     <button className="text-link" onClick={() => navigate("sales")}>{tx(language, "View all")} <ArrowUpRight size={14} /></button>
                   </div>
                   {data.sales.length === 0 ? (
-                    <EmptyState icon={Ticket} title="No sales recorded yet" detail="Once you receive tickets, your sales will appear here." action="Record your first sale" onAction={() => setModal("sale")} />
+                    <EmptyState icon={Ticket} title={tx(language, "No sales recorded yet")} detail={tx(language, "Once you receive tickets, your sales will appear here.")} action={tx(language, "Record your first sale")} onAction={() => setModal("sale")} />
                   ) : (
-                    <SalesTable data={data} sales={[...data.sales].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5)} />
+                    <SalesTable data={data} sales={[...data.sales].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5)} language={language} compact />
                   )}
                 </section>
-                <section className="panel glance-panel">
-                  <div className="panel-heading"><div><h2>{tx(language, "At a glance")}</h2><p>{tx(language, "Balances that need your attention")}</p></div><BookOpen size={19} className="muted-icon" /></div>
+                <section className="panel glance-panel balances-panel">
+                  <div className="panel-heading"><div><h2>{tx(language, "Balances to collect")}</h2><p>{tx(language, "Balances that need your attention")}</p></div><BookOpen size={19} className="muted-icon" /></div>
                   {data.customers.filter((customer) => balanceFor(data, customer.id) > 0).length === 0 ? (
                     <div className="glance-empty"><div className="check-circle">✓</div><strong>{tx(language, "All clear for now")}</strong><span>{tx(language, "Customer balances will show here when credit is recorded.")}</span></div>
                   ) : data.customers.filter((customer) => balanceFor(data, customer.id) > 0).slice(0, 4).map((customer) => (
                     <button className="debt-row" key={customer.id} onClick={() => { setSelectedCustomer(customer.id); navigate("customers"); }}>
                       <div className="customer-avatar">{customer.name.slice(0, 1).toUpperCase()}</div>
-                      <div className="debt-name"><strong>{customer.name}</strong><span>{customer.phone || "No phone added"}</span></div>
+                      <div className="debt-name"><strong>{customer.name}</strong><span>{customer.phone || tx(language, "No phone added")}</span></div>
                       <strong className="debt-amount">{formatLkr(balanceFor(data, customer.id))}</strong>
                     </button>
                   ))}
                   <button className="glance-footer" onClick={() => navigate("customers")}>{tx(language, "Open customer accounts")} <ArrowUpRight size={14} /></button>
-                </section>
-              </div>
-
-              <div className="bottom-grid">
-                <section className="panel quick-panel">
-                  <div className="panel-heading"><div><h2>{tx(language, "Quick actions")}</h2><p>{tx(language, "Common tasks, one tap away")}</p></div></div>
-                  <div className="quick-actions">
-                    <QuickAction icon={Ticket} title={label("newSale", language)} subtitle={tx(language, "Record tickets sold")} onClick={() => setModal("sale")} />
-                    <QuickAction icon={ArrowDownLeft} title={label("receivePayment", language)} subtitle={tx(language, "Update a customer balance")} onClick={() => setModal("payment")} />
-                    <QuickAction icon={ShoppingBag} title={label("addPurchase", language)} subtitle={tx(language, "Log a supplier delivery")} onClick={() => setModal("purchase")} />
-                  </div>
-                </section>
-                <section className="tip-card">
-                  <div className="tip-orb"><Clock3 size={20} /></div>
-                  <div><span className="tip-label">{tx(language, "A SMALL TIP")}</span><h3>{tx(language, "Keep every delivery traceable.")}</h3><p>{tx(language, "Record the supplier, draw date and serial range when tickets arrive. It makes stock checks much easier.")}</p></div>
                 </section>
               </div>
             </>
@@ -1511,7 +1280,7 @@ export default function Home() {
               action={<button className={buttonClass("primary")} onClick={() => setModal("sale")}><Plus size={17} /> {label("newSale", language)}</button>}
             >
               <section className="panel table-panel">
-                {data.sales.length ? <SalesTable data={data} sales={[...data.sales].sort((a, b) => b.createdAt.localeCompare(a.createdAt))} /> : <EmptyState icon={Ticket} title={tx(language, "No sales yet")} detail={tx(language, "Record a sale after adding tickets to stock.")} action={tx(language, "Record a sale")} onAction={() => setModal("sale")} />}
+                {data.sales.length ? <SalesTable data={data} sales={[...data.sales].sort((a, b) => b.createdAt.localeCompare(a.createdAt))} language={language} /> : <EmptyState icon={Ticket} title={tx(language, "No sales yet")} detail={tx(language, "Record a sale after adding tickets to stock.")} action={tx(language, "Record a sale")} onAction={() => setModal("sale")} />}
               </section>
             </PageSection>
           )}
@@ -1805,12 +1574,6 @@ export default function Home() {
                   {data.settings.bankAccounts.length > 0 && <div className="supplier-chips">{data.settings.bankAccounts.map((account) => <span className="supplier-chip" key={account}>{account}<small>Available for deposit entries</small></span>)}</div>}
                   <div className="field-hint"><CircleHelp size={15} /> {tx(language, "Prizes above your limit are referred to the board. A winning ticket does not change customer or supplier balances until it is confirmed as credited.")}</div>
                 </section>
-                <section className="panel settings-panel">
-                  <div className="panel-heading"><div><h2>{tx(language, "Language")}</h2><p>{tx(language, "Choose English, Sinhala, Tamil, or English with Sinhala on the screen.")}</p></div><div className="settings-icon"><Languages size={19} /></div></div>
-                  <div className="language-options">
-                    {[["en", "English"], ["si", "සිංහල"], ["ta", "தமிழ்"], ["both", "English + Sinhala"]].map(([value, title]) => <button type="button" key={value} className={`language-option ${language === value ? "language-selected" : ""}`} onClick={() => setLanguage(value as Language)}>{title}{language === value && <span>Selected</span>}</button>)}
-                  </div>
-                </section>
                 <div className="settings-footer"><span><CreditCard size={16} /> {tx(language, "Your data stays in a local SQLite database on this computer.")}</span><div className="inline-actions"><button type="button" className={buttonClass("secondary")} onClick={backupDatabase}>{tx(language, "Create backup")}</button><button type="submit" className={buttonClass("primary")}>{tx(language, "Save settings")}</button></div></div>
               </form>
             </PageSection>
@@ -1858,17 +1621,14 @@ function EmptyState({ icon: Icon, title, detail, action, onAction }: { icon: typ
   return <div className="empty-state"><div className="empty-icon"><Icon size={22} /></div><strong>{title}</strong><p>{detail}</p><button className="text-link" onClick={onAction}>{action} <ArrowUpRight size={14} /></button></div>;
 }
 
-function QuickAction({ icon: Icon, title, subtitle, onClick }: { icon: typeof Ticket; title: string; subtitle: string; onClick: () => void }) {
-  return <button className="quick-action" onClick={onClick}><div className="quick-icon"><Icon size={19} /></div><span><strong>{title}</strong><small>{subtitle}</small></span><ArrowUpRight size={16} className="quick-arrow" /></button>;
-}
-
-function SalesTable({ data, sales }: { data: AppData; sales: Sale[] }) {
-  return <div className="table-scroll"><table className="data-table"><thead><tr><th>Customer</th><th>Lottery / draw</th><th>Tickets</th><th>Sale total</th><th>Payment</th><th>Status</th></tr></thead><tbody>
+function SalesTable({ data, sales, language, compact = false }: { data: AppData; sales: Sale[]; language: Language; compact?: boolean }) {
+  const dateLocale = language === "si" ? "si-LK" : "en-LK";
+  return <div className={`table-scroll ${compact ? "recent-sales-scroll" : ""}`}><table className={`data-table ${compact ? "recent-sales-table" : ""}`}><thead><tr><th>{tx(language, "Customer")}</th><th>{tx(language, "Lottery / draw")}</th><th>{tx(language, "Tickets")}</th><th>{tx(language, "Sale total")}</th>{!compact && <th>{tx(language, "Payment")}</th>}<th>{tx(language, "Status")}</th></tr></thead><tbody>
     {sales.map((sale) => {
       const customer = data.customers.find((item) => item.id === sale.customerId);
       const due = saleOutstandingCents(sale, data.payments);
       const totalPaid = sale.totalCents - due;
-      return <tr key={sale.id}><td><strong>{customer?.name ?? "Customer"}</strong><small>{new Date(sale.createdAt).toLocaleString("en-LK", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small></td><td><span className={`lottery-tag lottery-${sale.lottery.toLowerCase()}`}>{sale.lottery}</span><small>{new Date(`${sale.drawDate}T00:00:00`).toLocaleDateString("en-LK", { day: "numeric", month: "short", year: "numeric" })}</small></td><td>{sale.quantity}</td><td>{formatLkr(sale.totalCents)}</td><td>{formatLkr(totalPaid)}</td><td><span className={`status-pill ${due ? "status-credit" : "status-paid"}`}>{due ? `${formatLkr(due)} due` : "Paid"}</span></td></tr>;
+      return <tr key={sale.id}><td><strong>{customer?.name ?? tx(language, "Customer")}</strong><small>{new Date(sale.createdAt).toLocaleString(dateLocale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small></td><td><span className={`lottery-tag lottery-${sale.lottery.toLowerCase()}`}>{sale.lottery}</span><small>{new Date(`${sale.drawDate}T00:00:00`).toLocaleDateString(dateLocale, { day: "numeric", month: "short", year: "numeric" })}</small></td><td>{sale.quantity}</td><td className="money-cell">{formatLkr(sale.totalCents)}</td>{!compact && <td className="money-cell">{formatLkr(totalPaid)}</td>}<td><span className={`status-pill ${due ? "status-credit" : "status-paid"}`}>{due ? `${formatLkr(due)} ${tx(language, "due")}` : tx(language, "Paid")}</span></td></tr>;
     })}
   </tbody></table></div>;
 }
