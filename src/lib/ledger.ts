@@ -20,6 +20,7 @@ export interface Sale {
   quantity: number;
   totalCents: number;
   paidCents: number;
+  commissionCents?: number;
   createdAt: string;
   allocations: Array<{ purchaseId: string; quantity: number }>;
 }

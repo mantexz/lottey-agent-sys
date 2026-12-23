@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import initSqlJs, { type Database } from "sql.js";
@@ -136,6 +136,19 @@ app.whenReady().then(async () => {
     setInterval(createAutomaticDailyBackup, 60 * 60 * 1000);
     ipcMain.handle("state:load", () => loadState());
     ipcMain.handle("state:save", (_event, payload: unknown) => saveState(payload));
+    ipcMain.handle("external:open", async (_event, address: unknown) => {
+      if (typeof address !== "string") throw new Error("External link is invalid.");
+      const url = new URL(address);
+      const validWhatsApp =
+        url.protocol === "https:" &&
+        url.hostname === "wa.me" &&
+        /^\/\d{8,15}$/.test(url.pathname);
+      const validSms = url.protocol === "sms:" && /^\+?\d{8,15}$/.test(url.pathname);
+      if (!validWhatsApp && !validSms) {
+        throw new Error("Only WhatsApp reminder and SMS links can be opened.");
+      }
+      await shell.openExternal(url.toString());
+    });
     ipcMain.handle("database:backup", async () => {
       const result = await dialog.showSaveDialog({
         title: "Save a database backup",

@@ -324,6 +324,27 @@ h1 { margin: 8px 0 5px; font-family: "Segoe UI", "Noto Sans Sinhala", sans-serif
 .day-audit-list > strong { display: block; margin-bottom: 5px; font-size: 10px; }
 .day-audit-list .compact-record { padding: 8px 0; }
 .day-audit-list .compact-record > small { flex: 0 0 auto; color: #999a93; font-size: 8px; }
+.reminder-icon { display: grid; width: 27px; min-width: 27px; padding: 0; place-items: center; }
+.report-toolbar { display: flex; align-items: flex-end; gap: 12px; margin-bottom: 17px; padding: 14px; border: 1px solid #eeede8; border-radius: 9px; background: white; }
+.report-toolbar .field { width: 180px; }
+.report-toolbar .field select, .report-toolbar .field input { min-height: 36px; }
+.report-date-label { display: flex; min-height: 36px; flex: 1; flex-direction: column; justify-content: center; gap: 4px; padding-left: 12px; border-left: 1px solid #eeede8; }
+.report-date-label span { color: #96978f; font-size: 9px; }
+.report-date-label strong { color: #53564e; font-size: 10px; }
+.report-print-title { display: none; }
+.report-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 0 0 12px; }
+.report-section-heading h2 { margin: 0; font-family: "Segoe UI", "Noto Sans Sinhala", sans-serif; font-size: 14px; }
+.report-section-heading p { margin: 4px 0 0; color: #92948c; font-size: 9px; }
+.report-range-chip { padding: 7px 9px; color: #687869; border: 1px solid #e8eee6; border-radius: 6px; background: white; font-size: 9px; }
+.report-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 11px; }
+.report-breakdown { margin: 12px 0; padding: 17px; }
+.report-breakdown > .panel-heading { margin-bottom: 14px; }
+.report-value-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
+.report-value { display: flex; min-height: 58px; flex-direction: column; justify-content: space-between; gap: 8px; padding: 10px 11px; border: 1px solid #f0efeb; border-radius: 7px; background: #fdfdfb; }
+.report-value span { color: #83857e; font-size: 9px; }
+.report-value strong { color: #42443d; font-size: 12px; }
+.report-value-emphasis { border-color: #dce8dc; background: #f3f8f2; }
+.report-value-emphasis strong { color: #2b6543; font-size: 14px; }
 .language-options { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 17px; }
 .language-option { display: flex; min-width: 125px; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; color: #5e6059; border: 1px solid #e9e8e2; border-radius: 7px; background: white; font-size: 10px; cursor: pointer; }
 .language-option.language-selected { color: #376348; border-color: #cdddcf; background: #f4f8f3; }
@@ -423,6 +444,11 @@ h1 { margin: 8px 0 5px; font-family: "Segoe UI", "Noto Sans Sinhala", sans-serif
   .supplier-editor { grid-template-columns: 1fr; }
   .cash-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cash-record-grid { grid-template-columns: 1fr; }
+  .report-toolbar { align-items: stretch; flex-direction: column; }
+  .report-toolbar .field { width: 100%; }
+  .report-date-label { padding: 0; border-left: 0; }
+  .report-value-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .report-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .close-input-grid { grid-template-columns: 1fr; }
   .day-close-form > .form-footer { align-items: stretch; flex-direction: column; }
   .day-close-form > .form-footer .button { width: 100%; }
@@ -444,4 +470,21 @@ h1 { margin: 8px 0 5px; font-family: "Segoe UI", "Noto Sans Sinhala", sans-serif
   .modal-card { padding: 16px; }
   .choice-grid { gap: 4px; }
   .choice-grid label { flex-direction: column; gap: 3px; font-size: 8px; }
+}
+
+@page { size: portrait; margin: 12mm; }
+@media print {
+  body { min-width: 0; color: #111; background: white; font-size: 10pt; }
+  .sidebar, .topbar, .page-heading, .report-toolbar, .report-actions, .toast { display: none !important; }
+  .main-area { width: 100%; margin: 0; }
+  .page-content { width: 100%; padding: 0; }
+  .printable-report { display: block; }
+  .report-print-title { display: block; margin-bottom: 14px; }
+  .report-print-title h1 { margin: 0; font-size: 18pt; }
+  .report-print-title p { margin: 5px 0; color: #555; }
+  .report-section-heading { break-after: avoid; }
+  .panel, .metric-card { border-color: #ddd; box-shadow: none; break-inside: avoid; }
+  .report-breakdown { margin: 8px 0; padding: 10px; }
+  .data-table th, .data-table td { padding: 6px; color: #111; }
+  .metric-card { padding: 10px; }
 }
