@@ -190,7 +190,11 @@ export function customerBalanceCents(
     .filter((entry) => entry.customerId === customerId)
     .reduce((total, entry) => total + entry.amountCents, 0);
   const creditedPrizes = winningTickets
-    .filter((ticket) => ticket.customerId === customerId && ticket.status === "credited")
+    .filter(
+      (ticket) =>
+        ticket.customerId === customerId &&
+        (ticket.status === "credited" || ticket.status === "reimbursed"),
+    )
     .reduce((total, ticket) => total + ticket.prizeCents, 0);
 
   return openingBalance + saleBalance - paymentBalance - creditedPrizes;
@@ -221,7 +225,11 @@ export function supplierBalanceCents(
     .filter((deposit) => deposit.supplierId === supplierId)
     .reduce((total, deposit) => total + deposit.amountCents, 0);
   const prizeCreditCents = winningTickets
-    .filter((ticket) => ticket.supplierId === supplierId && ticket.status === "credited")
+    .filter(
+      (ticket) =>
+        ticket.supplierId === supplierId &&
+        (ticket.status === "credited" || ticket.status === "reimbursed"),
+    )
     .reduce((total, ticket) => total + ticket.prizeCents, 0);
   const openingCents = openingBalances
     .filter((entry) => entry.supplierId === supplierId)

@@ -161,8 +161,11 @@ function supplierBalanceFor(data: AppData, supplierId: string) {
 function openingCashFor(data: AppData, date: string) {
   const previousClose = [...data.dayCloses]
     .filter((close) => close.date < date && lastDayStatus(data.dayStatusEvents, close.date) === "closed")
-    .sort((left, right) => right.date.localeCompare(left.date))[0];
-  return previousClose?.countedCashCents ?? 0;
+    .sort(
+      (left, right) =>
+        right.date.localeCompare(left.date) || right.createdAt.localeCompare(left.createdAt),
+    )[0];
+  return previousClose?.countedCashCents ?? null;
 }
 
 interface SupplierLedgerRow {
@@ -220,7 +223,7 @@ function supplierLedgerRows(data: AppData, supplierId: string): SupplierLedgerRo
         changeCents: -deposit.amountCents,
       })),
     ...data.winningTickets
-      .filter((ticket) => ticket.supplierId === supplierId && ticket.status === "credited")
+      .filter((ticket) => ticket.supplierId === supplierId && (ticket.status === "credited" || ticket.status === "reimbursed"))
       .map((ticket) => ({
         id: ticket.id,
         date: ticket.handedOverAt ?? ticket.createdAt,
@@ -829,7 +832,7 @@ export default function Home() {
       !ticket ||
       !data.settings.suppliers.includes(supplierId) ||
       !receivedBy ||
-      (ticket.status !== "received" && ticket.status !== "referred_to_board")
+      ticket.status !== "received"
     ) {
       setNotice("Choose an eligible ticket, supplier, and the supplier representative who received it.");
       return;
@@ -867,7 +870,7 @@ export default function Home() {
     setNotice("Board handover recorded. Wait for confirmation before applying the prize.");
   }
 
-  function markTicketCredited(ticketId: string) {
+  function settleWinningTicket(ticketId: string, status: "credited" | "reimbursed") {
     if (rejectIfDayClosed()) return;
     const ticket = data.winningTickets.find((item) => item.id === ticketId);
     if (!ticket || !["handed_to_supplier", "handed_to_board"].includes(ticket.status)) {
@@ -877,11 +880,11 @@ export default function Home() {
     setData({
       ...data,
       winningTickets: data.winningTickets.map((item) =>
-        item.id === ticketId ? { ...item, status: "credited" } : item,
+        item.id === ticketId ? { ...item, status } : item,
       ),
     });
     setNotice(
-      `${formatLkr(ticket.prizeCents)} credit applied to ${data.customers.find((customer) => customer.id === ticket.customerId)?.name ?? "the customer"}; supplier balance updates only if it was handed to a supplier.`,
+      `${formatLkr(ticket.prizeCents)} ${status} for ${data.customers.find((customer) => customer.id === ticket.customerId)?.name ?? "the customer"}; supplier balance updates only if it was handed to a supplier.`,
     );
   }
 
@@ -1165,7 +1168,7 @@ export default function Home() {
               </div>
 
               <div className="metric-grid">
-                <MetricCard title={label("salesToday", language)} value={formatLkr(todaySales)} caption={`${data.sales.filter((sale) => sale.createdAt.slice(0, 10) === todayString()).length} sales recorded`} icon={ArrowUpRight} color="violet" />
+                <MetricCard title={label("salesToday", language)} value={formatLkr(todaySales)} caption={`${data.sales.filter((sale) => localDateKey(sale.createdAt) === todayString()).length} sales recorded`} icon={ArrowUpRight} color="violet" />
                 <MetricCard title={label("customerDebt", language)} value={formatLkr(totalCustomerDebt)} caption={`${data.customers.filter((customer) => balanceFor(data, customer.id) > 0).length} customers with a balance`} icon={Users} color="amber" />
                 <MetricCard title={label("onHand", language)} value={String(activeDrawStock)} caption="Across recorded NLB and DLB draws" icon={Ticket} color="green" />
                 <MetricCard title={label("cashIn", language)} value={formatLkr(todayCash)} caption="Sales paid + customer payments" icon={Banknote} color="blue" />
@@ -1315,8 +1318,11 @@ export default function Home() {
                         <td><div className="row-actions">
                           {ticket.status === "received" && <button className="small-action" onClick={() => { setSelectedTicketId(ticket.id); setModal("handover"); }}>Hand to supplier</button>}
                           {ticket.status === "referred_to_board" && <button className="small-action" onClick={() => markTicketHandedToBoard(ticket.id)}>Record board handover</button>}
-                          {(ticket.status === "handed_to_supplier" || ticket.status === "handed_to_board") && <button className="small-action" onClick={() => markTicketCredited(ticket.id)}>Mark credited</button>}
-                          {ticket.status === "received" && <button className="small-action" onClick={() => {
+                          {(ticket.status === "handed_to_supplier" || ticket.status === "handed_to_board") && <>
+                            <button className="small-action" onClick={() => settleWinningTicket(ticket.id, "credited")}>Mark credited</button>
+                            <button className="small-action" onClick={() => settleWinningTicket(ticket.id, "reimbursed")}>Mark reimbursed</button>
+                          </>}
+                          {["received", "referred_to_board", "handed_to_supplier", "handed_to_board"].includes(ticket.status) && <button className="small-action" onClick={() => {
                             if (rejectIfDayClosed()) return;
                             if (window.confirm("Mark this ticket as rejected? This records the rejection and does not apply its prize to the customer.")) {
                               setData({ ...data, winningTickets: data.winningTickets.map((item) => item.id === ticket.id ? { ...item, status: "rejected" } : item) });
@@ -1376,7 +1382,7 @@ export default function Home() {
             const todayClose = [...data.dayCloses].reverse().find((close) => close.date === date);
             const openingCash = todayClose?.openingCashCents ?? openingCashFor(data, date);
             const openingCashPreview = parseLkrToCents(cashOpeningInput) ?? openingCash;
-            const expectedCash = dailyCashExpectedCents(date, openingCashPreview, data.sales, data.payments, data.supplierPayments, data.bankDeposits, data.expenses);
+            const expectedCash = openingCashPreview === null ? null : dailyCashExpectedCents(date, openingCashPreview, data.sales, data.payments, data.supplierPayments, data.bankDeposits, data.expenses);
             const isClosed = lastDayStatus(data.dayStatusEvents, date) === "closed";
             return <PageSection
               eyebrow="CASH CONTROL"
@@ -1385,7 +1391,7 @@ export default function Home() {
               action={<div className="inline-actions"><button className={buttonClass("secondary")} onClick={() => setModal("expense")}>Record expense</button><button className={buttonClass("primary")} onClick={() => setModal("deposit")}><Plus size={17} /> Add deposit</button></div>}
             >
               <div className="metric-grid cash-metrics">
-                <MetricCard title="Expected cash in hand" value={formatLkr(todayClose?.expectedCashCents ?? expectedCash)} caption="Opening + collected − outgoings" icon={Wallet} color="green" />
+                <MetricCard title="Expected cash in hand" value={todayClose ? formatLkr(todayClose.expectedCashCents) : expectedCash === null ? "Set opening cash" : formatLkr(expectedCash)} caption="Opening + collected − outgoings" icon={Wallet} color="green" />
                 <MetricCard title="Bank deposits today" value={formatLkr(data.bankDeposits.filter((deposit) => localDateKey(deposit.createdAt) === date).reduce((sum, deposit) => sum + deposit.amountCents, 0))} caption="Counted once as cash leaving" icon={Landmark} color="blue" />
                 <MetricCard title="Cash expenses today" value={formatLkr(data.expenses.filter((expense) => localDateKey(expense.createdAt) === date).reduce((sum, expense) => sum + expense.amountCents, 0))} caption="Including prize change paid" icon={ArrowUpRight} color="amber" />
                 <MetricCard title="Bank accounts" value={String(data.settings.bankAccounts.length)} caption="Configured in Settings" icon={CreditCard} color="violet" />
@@ -1400,8 +1406,8 @@ export default function Home() {
                 <form className="panel day-close-form" onSubmit={closeBusinessDay}>
                   <div className="panel-heading"><div><h2>End-of-day cash count</h2><p>{new Date(`${date}T00:00:00`).toLocaleDateString("en-LK", { weekday: "long", day: "numeric", month: "long" })}</p></div><span className="status-pill status-credit">Open</span></div>
                   <div className="close-input-grid">
-                    <label className="field"><span>Opening cash <small>LKR</small></span><div className="amount-field"><b>LKR</b><input name="openingCash" inputMode="decimal" defaultValue={(openingCash / 100).toFixed(2)} onChange={(event) => setCashOpeningInput(event.target.value)} required /></div></label>
-                    <div className="expected-preview"><span>Calculated expected cash</span><strong>{formatLkr(expectedCash)}</strong></div>
+                    <label className="field"><span>Opening cash <small>LKR</small></span><div className="amount-field"><b>LKR</b><input name="openingCash" inputMode="decimal" value={cashOpeningInput || (openingCash === null ? "" : (openingCash / 100).toFixed(2))} onChange={(event) => setCashOpeningInput(event.target.value)} placeholder="Enter counted opening cash" required /></div></label>
+                    <div className="expected-preview"><span>Calculated expected cash</span><strong>{expectedCash === null ? "Enter opening cash" : formatLkr(expectedCash)}</strong></div>
                     <label className="field"><span>Physical cash count <small>LKR</small></span><div className="amount-field"><b>LKR</b><input name="countedCash" inputMode="decimal" placeholder="Count the cash in hand" required /></div></label>
                     <label className="field"><span>Variance note <small>Required if count differs</small></span><input name="varianceNote" placeholder="Explain any shortage or excess" /></label>
                   </div>
@@ -1413,7 +1419,9 @@ export default function Home() {
                 <section className="panel settings-panel"><div className="panel-heading"><div><h2>Recent deposits</h2><p>Bank slip references and supplier allocation</p></div></div>{data.bankDeposits.length === 0 ? <p className="muted-copy">No bank deposits recorded.</p> : <div className="compact-record-list">{[...data.bankDeposits].reverse().slice(0, 6).map((deposit) => <div className="compact-record" key={deposit.id}><div><strong>{deposit.bankAccount}</strong><span>{deposit.supplierId ? `For ${deposit.supplierId}` : "Own account"}{deposit.slipReference ? ` · Slip ${deposit.slipReference}` : ""}</span></div><strong>{formatLkr(deposit.amountCents)}</strong></div>)}</div>}</section>
                 <section className="panel settings-panel"><div className="panel-heading"><div><h2>Recent expenses</h2><p>Cash out including prize change paid</p></div></div>{data.expenses.length === 0 ? <p className="muted-copy">No cash expenses recorded.</p> : <div className="compact-record-list">{[...data.expenses].reverse().slice(0, 6).map((expense) => <div className="compact-record" key={expense.id}><div><strong>{expense.category}</strong><span>{new Date(expense.createdAt).toLocaleDateString("en-LK")}</span></div><strong>{formatLkr(expense.amountCents)}</strong></div>)}</div>}</section>
               </div>
-              <section className="panel day-history-panel"><div className="panel-heading"><div><h2>Day-close history</h2><p>Each close and reopen event remains in the record.</p></div></div>{data.dayCloses.length === 0 ? <p className="muted-copy">No days closed yet.</p> : <div className="table-scroll"><table className="data-table"><thead><tr><th>Date</th><th>Opening</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Reason</th></tr></thead><tbody>{[...data.dayCloses].reverse().map((close) => <tr key={close.id}><td>{close.date}</td><td>{formatLkr(close.openingCashCents)}</td><td>{formatLkr(close.expectedCashCents)}</td><td>{formatLkr(close.countedCashCents)}</td><td>{formatLkr(close.countedCashCents - close.expectedCashCents)}</td><td>{close.varianceNote || "—"}</td></tr>)}</tbody></table></div>}</section>
+              <section className="panel day-history-panel"><div className="panel-heading"><div><h2>Day-close history</h2><p>Close counts and owner reopen actions are retained.</p></div></div>{data.dayCloses.length === 0 ? <p className="muted-copy">No days closed yet.</p> : <div className="table-scroll"><table className="data-table"><thead><tr><th>Date</th><th>Opening</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Reason</th></tr></thead><tbody>{[...data.dayCloses].reverse().map((close) => <tr key={close.id}><td>{close.date}</td><td>{formatLkr(close.openingCashCents)}</td><td>{formatLkr(close.expectedCashCents)}</td><td>{formatLkr(close.countedCashCents)}</td><td>{formatLkr(close.countedCashCents - close.expectedCashCents)}</td><td>{close.varianceNote || "—"}</td></tr>)}</tbody></table></div>}
+                {data.dayStatusEvents.length > 0 && <div className="day-audit-list"><strong>Owner audit history</strong>{[...data.dayStatusEvents].reverse().map((event) => <div className="compact-record" key={event.id}><div><strong>{event.date} · {event.status === "closed" ? "Day closed" : "Day reopened"}</strong><span>{event.reason}</span></div><small>{new Date(event.createdAt).toLocaleString("en-LK")}</small></div>)}</div>}
+              </section>
             </PageSection>;
           })()}
 
@@ -1447,7 +1455,7 @@ export default function Home() {
                   <div className="panel-heading"><div><h2>Banks & prize limit</h2><p>Configure accounts for deposits and the maximum prize you accept.</p></div><div className="settings-icon"><Landmark size={19} /></div></div>
                   <div className="supplier-editor">
                     <label className="field"><span>Add bank account</span><input name="newBankAccount" placeholder="Bank and account name" /></label>
-                    <label className="field"><span>Maximum prize accepted <small>LKR</small></span><div className="amount-field"><b>LKR</b><input name="maxPrize" inputMode="decimal" defaultValue={data.settings.maxPrizeCents === null ? "" : (data.settings.maxPrizeCents / 100).toFixed(2)} placeholder="Set before recording prizes" /></div></label>
+                    <label className="field"><span>Maximum prize accepted <small>LKR</small></span><div className="amount-field"><b>LKR</b><input key={`max-prize-${hydrated}`} name="maxPrize" inputMode="decimal" defaultValue={data.settings.maxPrizeCents === null ? "" : (data.settings.maxPrizeCents / 100).toFixed(2)} placeholder="Set before recording prizes" /></div></label>
                   </div>
                   {data.settings.bankAccounts.length > 0 && <div className="supplier-chips">{data.settings.bankAccounts.map((account) => <span className="supplier-chip" key={account}>{account}<small>Available for deposit entries</small></span>)}</div>}
                   <div className="field-hint"><CircleHelp size={15} /> Prizes above your limit are referred to the board. A winning ticket does not change customer or supplier balances until it is confirmed as credited.</div>

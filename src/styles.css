@@ -320,6 +320,10 @@ h1 { margin: 8px 0 5px; font-family: "Segoe UI", "Noto Sans Sinhala", sans-serif
 .compact-record span { overflow: hidden; color: #90928a; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 .day-history-panel { margin-top: 14px; }
 .day-history-panel .panel-heading { margin-bottom: 12px; }
+.day-audit-list { margin-top: 16px; padding-top: 13px; border-top: 1px solid #f0efeb; }
+.day-audit-list > strong { display: block; margin-bottom: 5px; font-size: 10px; }
+.day-audit-list .compact-record { padding: 8px 0; }
+.day-audit-list .compact-record > small { flex: 0 0 auto; color: #999a93; font-size: 8px; }
 .language-options { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 17px; }
 .language-option { display: flex; min-width: 125px; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; color: #5e6059; border: 1px solid #e9e8e2; border-radius: 7px; background: white; font-size: 10px; cursor: pointer; }
 .language-option.language-selected { color: #376348; border-color: #cdddcf; background: #f4f8f3; }

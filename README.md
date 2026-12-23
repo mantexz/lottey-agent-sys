@@ -2,6 +2,15 @@
 
 An offline-first Windows desktop application for recording lottery ticket deliveries, sales, customer credit, and payments. The application stores its SQLite database on the computer and does not require an online account or hosted service.
 
+## Phase 2 workflows
+
+- **Winning tickets:** reject duplicate lottery/draw/serial records, refer prizes above the configured limit to the board, record supplier handovers, and apply customer/supplier credit only after confirmation.
+- **Supplier accounts:** opening balances, delivery costs, returns, cash payments, supplier-linked deposits, and credited winning tickets appear in a calculated ledger.
+- **Bank and cash:** record deposits by bank account, optionally link them to a supplier, and enter cash expenses.
+- **Day close:** calculate expected cash from opening cash and the day's recorded inflows/outflows. A variance requires a note. Closing blocks new daily entries until the owner reopens the day with a recorded reason.
+
+Supplier handover receipts currently store a receipt reference and the receiving representative's name; photo attachments are not implemented yet.
+
 ## Development
 
 Requirements: Node.js 22 or later and npm.

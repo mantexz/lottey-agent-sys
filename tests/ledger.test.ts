@@ -251,7 +251,34 @@ describe("supplier ledger and bank deposits", () => {
       category: "Transport",
       createdAt: "2026-12-24T12:00:00.000Z",
     };
-    expect(dailyCashExpectedCents("2026-12-24", 1000000, [], [], [supplierPayment], [deposit], [expense])).toBe(550000);
+    const customerPayment: CustomerPayment = {
+      id: "cp1",
+      customerId: "c1",
+      amountCents: 5000,
+      allocations: [],
+      creditCents: 0,
+      createdAt: "2026-12-24T12:00:00.000Z",
+    };
+    const cashSale: Sale = {
+      id: "s-cash",
+      customerId: "c1",
+      lottery: "NLB",
+      drawDate: "2026-12-24",
+      quantity: 1,
+      totalCents: 4000,
+      paidCents: 2000,
+      createdAt: "2026-12-24T12:00:00.000Z",
+      allocations: [],
+    };
+    expect(dailyCashExpectedCents(
+      "2026-12-24",
+      1000000,
+      [cashSale],
+      [customerPayment],
+      [supplierPayment],
+      [deposit],
+      [expense],
+    )).toBe(557000);
   });
 });
 
@@ -280,6 +307,7 @@ describe("winning ticket controls", () => {
   it("applies prize credit to the customer only after confirmation", () => {
     expect(customerBalanceCents("c1", [], [], [], [ticket])).toBe(0);
     expect(customerBalanceCents("c1", [], [], [], [{ ...ticket, status: "credited" }])).toBe(-250000);
+    expect(customerBalanceCents("c1", [], [], [], [{ ...ticket, status: "reimbursed" }])).toBe(-250000);
   });
 
   it("uses the most recent owner day-status event", () => {
