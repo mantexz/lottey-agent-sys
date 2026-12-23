@@ -1,0 +1,172 @@
+import { app, BrowserWindow, dialog, ipcMain } from "electron";
+import fs from "node:fs";
+import path from "node:path";
+import initSqlJs, { type Database } from "sql.js";
+
+let database: Database;
+let databasePath = "";
+
+function localDateStamp() {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function persistDatabase() {
+  const temporaryPath = `${databasePath}.tmp`;
+  fs.writeFileSync(temporaryPath, Buffer.from(database.export()));
+  fs.renameSync(temporaryPath, databasePath);
+}
+
+function createAutomaticDailyBackup() {
+  const backupDirectory = path.join(app.getPath("userData"), "backups");
+  fs.mkdirSync(backupDirectory, { recursive: true });
+  const backupPath = path.join(backupDirectory, `${localDateStamp()}.sqlite`);
+  if (fs.existsSync(databasePath)) {
+    fs.copyFileSync(databasePath, backupPath);
+  }
+}
+
+function initializeDatabase() {
+  databasePath = path.join(app.getPath("userData"), "lottery-agent.sqlite");
+  const wasmPath = path.join(app.getAppPath(), "node_modules", "sql.js", "dist", "sql-wasm.wasm");
+
+  return initSqlJs({ locateFile: () => wasmPath }).then((SQL) => {
+    if (fs.existsSync(databasePath)) {
+      database = new SQL.Database(new Uint8Array(fs.readFileSync(databasePath)));
+    } else {
+      database = new SQL.Database();
+    }
+    database.run(`
+      PRAGMA foreign_keys = ON;
+      CREATE TABLE IF NOT EXISTS state_versions (
+        revision INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at TEXT NOT NULL,
+        payload_json TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS application_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        revision INTEGER NOT NULL REFERENCES state_versions(revision)
+      );
+      CREATE TABLE IF NOT EXISTS audit_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        revision INTEGER NOT NULL REFERENCES state_versions(revision),
+        occurred_at TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        details TEXT NOT NULL
+      );
+    `);
+    if (database.getRowsModified() > 0 || !fs.existsSync(databasePath)) persistDatabase();
+  });
+}
+
+function loadState() {
+  const result = database.exec(`
+    SELECT state_versions.payload_json
+    FROM application_state
+    JOIN state_versions ON state_versions.revision = application_state.revision
+    WHERE application_state.id = 1
+  `);
+  return result[0]?.values[0]?.[0] as string | undefined ?? null;
+}
+
+function saveState(payload: unknown) {
+  if (typeof payload !== "string" || payload.length > 10_000_000) {
+    throw new Error("The local data snapshot is invalid or too large.");
+  }
+  const parsed: unknown = JSON.parse(payload);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("The local data snapshot must be an object.");
+  }
+
+  const occurredAt = new Date().toISOString();
+  database.run("BEGIN IMMEDIATE");
+  try {
+    database.run(
+      "INSERT INTO state_versions (created_at, payload_json) VALUES (?, ?)",
+      [occurredAt, payload],
+    );
+    const revision = database.exec("SELECT last_insert_rowid()")[0].values[0][0] as number;
+    database.run(
+      `INSERT INTO application_state (id, revision) VALUES (1, ?)
+       ON CONFLICT(id) DO UPDATE SET revision = excluded.revision`,
+      [revision],
+    );
+    database.run(
+      "INSERT INTO audit_events (revision, occurred_at, event_type, details) VALUES (?, ?, ?, ?)",
+      [revision, occurredAt, "snapshot_saved", "Application data saved to the local database."],
+    );
+    database.run("COMMIT");
+  } catch (error) {
+    database.run("ROLLBACK");
+    throw error;
+  }
+  persistDatabase();
+  createAutomaticDailyBackup();
+  return database.exec("SELECT revision FROM application_state WHERE id = 1")[0].values[0][0] as number;
+}
+
+function createWindow() {
+  const window = new BrowserWindow({
+    width: 1440,
+    height: 960,
+    minWidth: 900,
+    minHeight: 680,
+    backgroundColor: "#f6f5f1",
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  if (process.env.VITE_DEV_SERVER_URL) {
+    void window.loadURL(process.env.VITE_DEV_SERVER_URL);
+  } else {
+    void window.loadFile(path.join(__dirname, "../dist/index.html"));
+  }
+}
+
+app.whenReady().then(async () => {
+  try {
+    await initializeDatabase();
+    createAutomaticDailyBackup();
+    setInterval(createAutomaticDailyBackup, 60 * 60 * 1000);
+    ipcMain.handle("state:load", () => loadState());
+    ipcMain.handle("state:save", (_event, payload: unknown) => saveState(payload));
+    ipcMain.handle("database:backup", async () => {
+      const result = await dialog.showSaveDialog({
+        title: "Save a database backup",
+        defaultPath: `lottery-agent-backup-${localDateStamp()}.sqlite`,
+        filters: [{ name: "SQLite database", extensions: ["sqlite"] }],
+      });
+      if (result.canceled || !result.filePath) return null;
+      fs.copyFileSync(databasePath, result.filePath);
+      return result.filePath;
+    });
+    createWindow();
+  } catch (error) {
+    dialog.showErrorBox(
+      "Lottery Agent Desk could not start",
+      error instanceof Error ? error.message : "An unexpected database error occurred.",
+    );
+    app.quit();
+  }
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin") app.quit();
+});
+
+app.on("before-quit", () => {
+  if (database && databasePath) {
+    try {
+      persistDatabase();
+      database.close();
+    } catch (error) {
+      console.error("Could not persist the local database on quit.", error);
+    }
+  }
+});
