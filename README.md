@@ -32,7 +32,7 @@ The development command starts the desktop window and its local Vite development
 npm run dist:win
 ```
 
-The NSIS installer is written to `release/`. An internet connection is needed to install npm dependencies and download Electron's Windows runtime during setup/build.
+The NSIS installer is written to `release/`. The current build is `release/Lottery Agent Desk Setup 0.1.0.exe` (64-bit). Building requires internet access to download Electron and installer tooling; the generated installer includes the runtime for end users.
 
 ## Checks
 
