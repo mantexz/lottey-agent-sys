@@ -18,8 +18,11 @@ import {
   allocatePooledTickets,
   DEFAULT_LENDING_PRICE_CENTS,
   DEFAULT_PURCHASE_PRICE_CENTS,
+  DEFAULT_TICKET_PRICE_CENTS,
   createEmptyAppData,
   correctUnusedBatchPrice,
+  correctBatchPurchasePrices,
+  createSellerCredit,
   formatLkr,
   getAvailableTicketCount,
   getPooledAvailableTicketCount,
@@ -28,6 +31,8 @@ import {
   getSupplierBalanceCents,
   getSupplierAccountSummary,
   getSupplierLedger,
+  getPurchasePriceForFace,
+  rememberPurchasePrice,
   isValidDateKey,
   localDateKey,
   normalizeAppData,
@@ -50,6 +55,18 @@ const LANGUAGE_KEY = "lottery-agent-language-v2";
 const AGENTS: SupplierId[] = ["NLB", "DLB"];
 const TODAY = () => localDateKey(new Date());
 const makeId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
+
+function localDateTimeInput(date = new Date()) {
+  return `${localDateKey(date)}T${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}:${String(date.getSeconds()).padStart(2, "0")}`;
+}
+
+function transactionDateLabel(entry: SellerTransaction) {
+  const timestamp = entry.occurredAt ?? (entry.kind === "sale" && entry.netBillCents > entry.cashReceivedCents &&
+    localDateKey(entry.createdAt) === entry.date ? entry.createdAt : undefined);
+  if (!timestamp || Number.isNaN(Date.parse(timestamp))) return entry.date;
+  const time = new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return `${entry.date} ${time}`;
+}
 
 function text(language: Language, key: string, values: Record<string, string | number> = {}) {
   const dictionary = language === "si" ? si : en;
@@ -148,17 +165,23 @@ export default function App() {
   const [activeAgent, setActiveAgent] = useState<SupplierId>("NLB");
   const [showSellerForm, setShowSellerForm] = useState(false);
   const [showOpeningForm, setShowOpeningForm] = useState(false);
+  const [showCreditForm, setShowCreditForm] = useState(false);
+  const [creditDateTime, setCreditDateTime] = useState("");
+  const [creditAmount, setCreditAmount] = useState("");
   const [editingId, setEditingId] = useState("");
   const [entrySellerId, setEntrySellerId] = useState("");
   const [entryMode, setEntryMode] = useState("sale");
   const [entryQuantity, setEntryQuantity] = useState("1");
   const [entryLendingPrice, setEntryLendingPrice] = useState("32.50");
   const [entryCash, setEntryCash] = useState("0.00");
+  const [purchaseOverrides, setPurchaseOverrides] = useState<Record<string, string>>({});
   const [dailyDate, setDailyDate] = useState(TODAY());
   const [monthlyValue, setMonthlyValue] = useState(TODAY().slice(0, 7));
   const [reportDate, setReportDate] = useState(TODAY());
   const [agentDate, setAgentDate] = useState(TODAY());
   const [supplierPayment, setSupplierPayment] = useState("");
+  const [supplierFacePrice, setSupplierFacePrice] = useState<number | null>(DEFAULT_TICKET_PRICE_CENTS);
+  const [supplierPurchasePrice, setSupplierPurchasePrice] = useState("");
   const [backupNotice, setBackupNotice] = useState("");
   const [correctingBatchId, setCorrectingBatchId] = useState("");
   const [correctionPrice, setCorrectionPrice] = useState("");
@@ -235,6 +258,20 @@ export default function App() {
   }, [data.settings.defaultLendingPriceCents, editingId, hydrated]);
 
   useEffect(() => {
+    if (!hydrated || page !== "agents") return;
+    const face = data.settings.defaultTicketPriceCents;
+    const price = getPurchasePriceForFace(data.settings, face);
+    setSupplierFacePrice(face);
+    setSupplierPurchasePrice(price === null ? "" : formatInputCents(price));
+  }, [hydrated, page, activeAgent, data.settings.defaultTicketPriceCents, data.settings.defaultPurchasePriceCents]);
+
+  function changeSupplierFacePrice(face: number | null) {
+    setSupplierFacePrice(face);
+    const price = getPurchasePriceForFace(data.settings, face);
+    setSupplierPurchasePrice(price === null ? "" : formatInputCents(price));
+  }
+
+  useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(""), 6000);
     return () => window.clearTimeout(timer);
@@ -267,6 +304,7 @@ export default function App() {
   const sellerBalance = activeSeller
     ? getSellerBalanceCents(activeSeller.id, data.sellerTransactions)
     : 0;
+  const creditAmountValue = parseLkrToCents(creditAmount);
   const isDirectCashSale = entrySellerId === "__cash__";
   const entryQtyValue = Number(entryQuantity);
   const lendingPriceValue = parseLkrToCents(entryLendingPrice);
@@ -284,13 +322,27 @@ export default function App() {
       : null;
   let estimatedProfitCents: number | null = null;
   let previewPurchaseCost: number | null = null;
-  let previewBatchId = "";
+  let previewBatches: { batch: SupplierTransaction; quantity: number; priceText: string; price: number | null }[] = [];
+  function proposedBatchPrice(batch: SupplierTransaction) {
+    const recorded = (batch.ticketPriceCents ?? 0) - batch.commissionPerTicketCents;
+    const suggested = batchHasSales(batch.id) ? recorded : getPurchasePriceForFace(data.settings, batch.ticketPriceCents) ?? recorded;
+    return purchaseOverrides[batch.id] ?? formatInputCents(suggested);
+  }
   if (entryBillCents !== null && Number.isSafeInteger(entryBillCents)) {
     try {
       const allocation = allocatePooledTickets(entryQtyValue, data.supplierTransactions, data.sellerTransactions, dailyDate, editingId || undefined);
-      estimatedProfitCents = entryBillCents - allocation.purchaseCostCents;
-      previewPurchaseCost = allocation.purchaseCostCents;
-      previewBatchId = allocation.allocations[0]?.supplierTransactionId ?? "";
+      previewBatches = allocation.allocations.map((item) => {
+        const batch = data.supplierTransactions.find((entry) => entry.id === item.supplierTransactionId)!;
+        const priceText = proposedBatchPrice(batch);
+        return { batch, quantity: item.quantity, priceText, price: parseLkrToCents(priceText) };
+      });
+      if (previewBatches.every(({ batch, price }) => price !== null && price > 0 && price <= (batch.ticketPriceCents ?? 0))) {
+        const cost = previewBatches.reduce((sum, item) => sum + item.quantity * (item.price ?? 0), 0);
+        if (Number.isSafeInteger(cost)) {
+          previewPurchaseCost = cost;
+          estimatedProfitCents = entryBillCents - cost;
+        }
+      }
     } catch {
       // Stock may not yet be available for the selected date.
     }
@@ -309,7 +361,8 @@ export default function App() {
     const batch = data.supplierTransactions.find((item) => item.id === id);
     if (!batch || batchHasSales(id)) return;
     const currentPrice = (batch.ticketPriceCents ?? 0) - batch.commissionPerTicketCents;
-    setCorrectionPrice(formatInputCents(suggested ? data.settings.defaultPurchasePriceCents ?? DEFAULT_PURCHASE_PRICE_CENTS : currentPrice));
+    const suggestedPrice = getPurchasePriceForFace(data.settings, batch.ticketPriceCents);
+    setCorrectionPrice(formatInputCents(suggested ? suggestedPrice ?? currentPrice : currentPrice));
     setCorrectingBatchId(id);
   }
 
@@ -422,14 +475,27 @@ export default function App() {
     let commissionEarnedCents = 0;
     let purchaseCostCents = 0;
     let gross = 0;
+    let priceChanges: Record<string, number> = {};
     try {
-      const result = allocatePooledTickets(
+      const initial = allocatePooledTickets(
         quantity,
         data.supplierTransactions,
         data.sellerTransactions,
         date,
         existing?.id,
       );
+      for (const allocation of initial.allocations) {
+        const batch = data.supplierTransactions.find((item) => item.id === allocation.supplierTransactionId)!;
+        const proposed = parseLkrToCents(proposedBatchPrice(batch));
+        const recorded = (batch.ticketPriceCents ?? 0) - batch.commissionPerTicketCents;
+        if (proposed === null || proposed <= 0 || proposed > (batch.ticketPriceCents ?? 0)) {
+          return setNotice("purchasePriceInvalid");
+        }
+        if (proposed !== recorded) priceChanges[batch.id] = proposed;
+      }
+      if (Object.keys(priceChanges).length && !window.confirm(t("confirmBatchPriceChanges"))) return;
+      const corrected = correctBatchPurchasePrices(data, priceChanges);
+      const result = allocatePooledTickets(quantity, corrected.supplierTransactions, corrected.sellerTransactions, date, existing?.id);
       allocations = result.allocations;
       commissionEarnedCents = result.commissionEarnedCents;
       purchaseCostCents = result.purchaseCostCents;
@@ -439,7 +505,7 @@ export default function App() {
         setNotice("stockShortage");
       } else {
         console.error("Ticket allocation failed.", error);
-        setNotice("stockShortage");
+        setNotice("purchasePriceInvalid");
       }
       return;
     }
@@ -469,20 +535,47 @@ export default function App() {
       createdAt: existing?.createdAt ?? new Date().toISOString(),
     };
     if (cash < 0 || !Number.isSafeInteger(cash)) return setNotice("amountInvalid");
-    setData((current) => ({
-      ...current,
-      sellerTransactions: existing
-        ? current.sellerTransactions.map((entry) => entry.id === existing.id ? transaction : entry)
-        : [...current.sellerTransactions, transaction],
-    }));
+    setData((current) => {
+      const corrected = correctBatchPurchasePrices(current, priceChanges);
+      return {
+        ...corrected,
+        sellerTransactions: existing
+          ? corrected.sellerTransactions.map((entry) => entry.id === existing.id ? transaction : entry)
+          : [...corrected.sellerTransactions, transaction],
+      };
+    });
     event.currentTarget.reset();
     setEntrySellerId("");
     setEntryMode("sale");
     setEntryQuantity("1");
     setEntryLendingPrice(formatInputCents(data.settings.defaultLendingPriceCents ?? DEFAULT_LENDING_PRICE_CENTS));
     setEntryCash("0.00");
+    setPurchaseOverrides({});
     setEditingId("");
     setSavedNotice();
+  }
+
+  function openSellerCredit() {
+    setCreditDateTime(localDateTimeInput());
+    setCreditAmount("");
+    setShowCreditForm(true);
+  }
+
+  function saveSellerCredit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activeSeller) return;
+    const amount = parseLkrToCents(creditAmount);
+    const form = new FormData(event.currentTarget);
+    if (amount === null || amount <= 0) return setNotice("amountInvalid");
+    try {
+      const entry = createSellerCredit(makeId(), activeSeller.id, creditDateTime, amount,
+        String(form.get("note") ?? "").trim(), new Date().toISOString());
+      setData((current) => ({ ...current, sellerTransactions: [...current.sellerTransactions, entry] }));
+      setShowCreditForm(false);
+      setSavedNotice();
+    } catch {
+      setNotice("dateInvalid");
+    }
   }
 
   function saveSellerOpening(event: FormEvent<HTMLFormElement>) {
@@ -551,6 +644,7 @@ export default function App() {
     };
     setData((current) => ({
       ...current,
+      settings: form.has("rememberPurchasePrice") ? rememberPurchasePrice(current.settings, price, purchasePrice) : current.settings,
       supplierTransactions: [...current.supplierTransactions, entry],
     }));
     event.currentTarget.reset();
@@ -627,6 +721,7 @@ export default function App() {
 
   function editSale(entry: SellerTransaction) {
     if (entry.kind !== "sale") return;
+    setPurchaseOverrides({});
     setEditingId(entry.id);
     setPage("daily");
     setDailyDate(entry.date);
@@ -819,8 +914,19 @@ export default function App() {
                   </>}
                   <AmountField label={t("cashPaid")} name="cash" required={entryMode === "payment"} value={entryMode === "sale" && isDirectCashSale && entryBillCents !== null ? formatInputCents(entryBillCents) : entryCash} onChange={setEntryCash} readOnly={entryMode === "sale" && isDirectCashSale} />
                   <Field label={t("noteOptional")}><input name="note" defaultValue={data.sellerTransactions.find((entry) => entry.id === editingId)?.note ?? ""} /></Field>
-                  {entryMode === "sale" && <div className="calc-preview"><span>{t("netBill")}: <strong>{entryBillCents === null ? "—" : moneyText(entryBillCents)}</strong></span><span>{t("allocatedCost")}: <strong>{previewPurchaseCost === null ? "—" : moneyText(previewPurchaseCost)}</strong></span><span>{t("estimatedProfit")}: <strong>{estimatedProfitCents === null ? "—" : moneyText(estimatedProfitCents)}</strong></span>{previewBatchId && !batchHasSales(previewBatchId) && <button className="text-button" type="button" onClick={() => openBatchCorrection(previewBatchId, true)}>{t("correctPurchasePrice")}</button>}{projectedSellerBalance !== null && <span>{t("runningBalance")}: <Status cents={projectedSellerBalance} language={language} /></span>}</div>}
-                  <div className="form-actions"><button className="button button-primary" type="submit">{editingId ? t("saveEntry") : t("addEntry")}</button>{editingId && <button className="button button-secondary" type="button" onClick={() => { setEditingId(""); setEntrySellerId(""); setEntryMode("sale"); setEntryQuantity("1"); setEntryCash("0.00"); }}>{t("cancel")}</button>}</div>
+                  {entryMode === "sale" && previewBatches.length > 0 && <div className="purchase-cost-editor">
+                    <p>{t("inlineCostHelp")}</p>
+                    {previewBatches.map(({ batch, quantity, priceText }) => <AmountField
+                      key={batch.id}
+                      label={`${t("purchaseCostPerTicket")} · ${batch.agentId} · ${moneyText(batch.ticketPriceCents ?? 0)} · ${quantity} ${t("tickets")}`}
+                      name={`purchase-${batch.id}`}
+                      value={priceText}
+                      onChange={(value) => setPurchaseOverrides((current) => ({ ...current, [batch.id]: value }))}
+                      hint={`${t("recordedBatchCost")}: ${moneyText((batch.ticketPriceCents ?? 0) - batch.commissionPerTicketCents)}`}
+                    />)}
+                  </div>}
+                  {entryMode === "sale" && <div className="calc-preview"><span>{t("netBill")}: <strong>{entryBillCents === null ? "—" : moneyText(entryBillCents)}</strong></span><span>{t("allocatedCost")}: <strong>{previewPurchaseCost === null ? "—" : moneyText(previewPurchaseCost)}</strong></span><span>{t("estimatedProfit")}: <strong>{estimatedProfitCents === null ? "—" : moneyText(estimatedProfitCents)}</strong></span>{projectedSellerBalance !== null && <span>{t("runningBalance")}: <Status cents={projectedSellerBalance} language={language} /></span>}</div>}
+                  <div className="form-actions"><button className="button button-primary" type="submit">{editingId ? t("saveEntry") : t("addEntry")}</button>{editingId && <button className="button button-secondary" type="button" onClick={() => { setEditingId(""); setPurchaseOverrides({}); setEntrySellerId(""); setEntryMode("sale"); setEntryQuantity("1"); setEntryCash("0.00"); }}>{t("cancel")}</button>}</div>
                 </form>
               </section>
               <section className="panel">
@@ -883,12 +989,13 @@ export default function App() {
                       setEntryLendingPrice(formatInputCents(data.settings.defaultLendingPriceCents ?? DEFAULT_LENDING_PRICE_CENTS));
                     }}>{t("addEntry")}</button>
                     <button className="button button-secondary" onClick={() => setShowOpeningForm(true)}>{t("addOpeningBalance")}</button>
+                    <button className="button button-primary" onClick={openSellerCredit}>{t("addDue")}</button>
                   </div>
                   <h3>{t("transactionHistory")}</h3>
                   {sellerRows.length === 0 ? <Empty text={t("noSellerEntries")} /> : (
                     <div className="table-wrap"><table className="data-table"><thead><tr><th>{t("date")}</th><th>{t("type")}</th><th>{t("agent")}</th><th>{t("quantity")}</th><th className="money">{t("netBill")}</th><th className="money">{t("cashPaid")}</th><th className="money">{t("runningBalance")}</th><th /></tr></thead><tbody>
                       {sellerRows.map(({ transaction, runningBalanceCents }) => <tr key={transaction.id}>
-                        <td>{transaction.date}</td><td>{entryTypeLabel(transaction, t)}</td><td>{transaction.agentId ?? (transaction.kind === "sale" ? t("sharedStock") : "—")}</td><td>{transaction.quantity || "—"}</td>
+                        <td>{transactionDateLabel(transaction)}</td><td>{entryTypeLabel(transaction, t)}</td><td>{transaction.agentId ?? (transaction.kind === "sale" ? t("sharedStock") : "—")}</td><td>{transaction.quantity || "—"}</td>
                         <td className="money">{moneyText(transaction.netBillCents)}</td><td className="money">{moneyText(transaction.cashReceivedCents)}</td><td className="money"><Status cents={runningBalanceCents} language={language} /></td>
                         <td><button className="icon-button" aria-label={t("deleteEntry")} onClick={() => deleteSellerEntry(transaction.id)}><Trash2 size={17} /></button></td>
                       </tr>)}
@@ -902,6 +1009,17 @@ export default function App() {
                       <AmountField label={t("startingAmount")} name="amount" />
                       <Field label={t("noteOptional")}><input name="note" /></Field>
                       <ModalActions onCancel={() => setShowOpeningForm(false)} cancel={t("cancel")} save={t("saveEntry")} />
+                    </form>
+                  </Modal>}
+                  {showCreditForm && <Modal title={t("addDue")} onClose={() => setShowCreditForm(false)}>
+                    <p className="help-text">{activeSeller.name} · {t("addDueHelp")}</p>
+                    <form className="stack-form" onSubmit={saveSellerCredit}>
+                      <Field label={t("dueDateTime")}><input type="datetime-local" step="1" required value={creditDateTime} onChange={(event) => setCreditDateTime(event.target.value)} /></Field>
+                      <AmountField label={t("dueAmount")} name="dueAmount" value={creditAmount} onChange={setCreditAmount} />
+                      <Field label={t("noteOptional")}><input name="note" /></Field>
+                      <div className="calc-preview"><span>{t("currentDue")}: <Status cents={sellerBalance} language={language} /></span>
+                        <span>{t("balanceAfterDue")}: <Status cents={sellerBalance + (creditAmountValue ?? 0)} language={language} /></span></div>
+                      <ModalActions onCancel={() => setShowCreditForm(false)} cancel={t("cancel")} save={t("saveEntry")} />
                     </form>
                   </Modal>}
                 </>
@@ -921,9 +1039,10 @@ export default function App() {
                   <PanelHeading title={t("recordTickets")} />
                   <form className="form-grid" onSubmit={saveAgentTickets}>
                     <Field label={t("date")}><input type="date" name="date" required defaultValue={agentDate} onChange={(event) => setAgentDate(event.target.value)} /></Field>
-                    <PriceField key={`${activeAgent}-${data.settings.defaultTicketPriceCents}`} label={t("ticketPrice")} settingsPrice={data.settings.defaultTicketPriceCents} otherLabel={t("customPrice")} />
+                    <PriceField key={`${activeAgent}-${data.settings.defaultTicketPriceCents}`} label={t("ticketPrice")} settingsPrice={data.settings.defaultTicketPriceCents} otherLabel={t("customPrice")} onPriceChange={changeSupplierFacePrice} />
                     <Field label={t("quantity")}><input type="number" name="quantity" min="1" step="1" defaultValue="1" required /></Field>
-                    <AmountField key={activeAgent} label={t("purchasePrice")} name="purchasePrice" defaultValue={formatInputCents(data.settings.defaultPurchasePriceCents ?? DEFAULT_PURCHASE_PRICE_CENTS)} hint={t("newBatchPriceHelp")} />
+                    <AmountField label={t("purchasePrice")} name="purchasePrice" value={supplierPurchasePrice} onChange={setSupplierPurchasePrice} hint={supplierFacePrice === null ? t("enterFacePriceFirst") : t("purchasePriceHelp")} />
+                    <label className="remember-price"><input type="checkbox" name="rememberPurchasePrice" defaultChecked /> {t("rememberPurchasePrice")}</label>
                     <Field label={t("noteOptional")}><input name="note" /></Field>
                     <button className="button button-primary" type="submit">{t("recordTickets")}</button>
                   </form>
@@ -1050,17 +1169,17 @@ export default function App() {
                 }
                 setData((current) => ({
                   ...current,
-                  settings: {
+                  settings: rememberPurchasePrice({
                     ...current.settings,
                     defaultTicketPriceCents: defaultPrice,
                     defaultLendingPriceCents: lendingPrice,
                     defaultPurchasePriceCents: purchasePrice,
-                  },
+                  }, defaultPrice, purchasePrice),
                 }));
                 setNotice("settingsSaved");
               }}>
                 <AmountField label={t("defaultTicketPrice")} name="defaultPrice" defaultValue={formatInputCents(data.settings.defaultTicketPriceCents)} />
-                <AmountField label={t("purchasePrice")} name="purchasePrice" defaultValue={formatInputCents(data.settings.defaultPurchasePriceCents ?? DEFAULT_PURCHASE_PRICE_CENTS)} />
+                <AmountField label={t("defaultFacePurchasePrice")} name="purchasePrice" defaultValue={formatInputCents(data.settings.defaultPurchasePriceCents ?? DEFAULT_PURCHASE_PRICE_CENTS)} />
                 <AmountField label={t("lendingPrice")} name="lendingPrice" defaultValue={formatInputCents(data.settings.defaultLendingPriceCents ?? DEFAULT_LENDING_PRICE_CENTS)} />
                 <button className="button button-primary" type="submit">{t("saveSettings")}</button>
               </form>
@@ -1192,28 +1311,29 @@ function PriceField({
   settingsPrice: number;
   entry?: SellerTransaction;
   otherLabel: string;
-  onPriceChange?: (price: number) => void;
+  onPriceChange?: (price: number | null) => void;
 }) {
   const initialPrice = entry?.ticketPriceCents ?? settingsPrice;
   const [preset, setPreset] = useState(
     initialPrice === 4000 ? "4000" : initialPrice === 10000 ? "10000" : "custom",
   );
+  const [customValue, setCustomValue] = useState(formatInputCents(initialPrice));
   const custom = preset === "custom";
   return (
     <Field label={label}>
       <select value={preset} onChange={(event) => {
         const nextPreset = event.target.value;
         setPreset(nextPreset);
-        onPriceChange?.(nextPreset === "4000" ? 4000 : nextPreset === "10000" ? 10000 : initialPrice);
+        onPriceChange?.(nextPreset === "4000" ? 4000 : nextPreset === "10000" ? 10000 : parseLkrToCents(customValue));
       }}>
         <option value="4000">Rs. 40</option>
         <option value="10000">Rs. 100</option>
         <option value="custom">{otherLabel}</option>
       </select>
       {custom
-        ? <input name="price" type="number" min="0.01" step="0.01" required placeholder="Rs." defaultValue={formatInputCents(initialPrice)} onChange={(event) => {
-          const parsed = parseLkrToCents(event.target.value);
-          if (parsed !== null) onPriceChange?.(parsed);
+        ? <input name="price" type="text" inputMode="decimal" required placeholder="Rs." value={customValue} onChange={(event) => {
+          setCustomValue(event.target.value);
+          onPriceChange?.(parseLkrToCents(event.target.value));
         }} />
         : <input name="price" type="hidden" value={preset === "4000" ? "40" : preset === "10000" ? "100" : formatInputCents(settingsPrice)} readOnly />}
     </Field>
@@ -1223,6 +1343,7 @@ function PriceField({
 function entryTypeLabel(entry: SellerTransaction, t: (key: string) => string) {
   if (entry.kind === "sale") return t("ticketSale");
   if (entry.kind === "payment") return t("cashPayment");
+  if (entry.kind === "credit") return t("creditEntry");
   return t("startingBalance");
 }
 

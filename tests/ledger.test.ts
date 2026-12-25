@@ -5,8 +5,12 @@ import {
   calculateDailyTotals,
   calculateTicketBillCents,
   createEmptyAppData,
+  createSellerCredit,
   correctUnusedBatchPrice,
+  correctBatchPurchasePrices,
   getAvailableTicketCount,
+  getPurchasePriceForFace,
+  rememberPurchasePrice,
   getPooledAvailableTicketCount,
   getSellerBalanceCents,
   getSellerLedger,
@@ -61,6 +65,18 @@ const sellerSale = (overrides: Partial<SellerTransaction> = {}): SellerTransacti
 });
 
 describe("money and dates", () => {
+  it("keeps separate purchase prices for each ticket face value", () => {
+    const data = createEmptyAppData();
+    expect(getPurchasePriceForFace(data.settings, 4000)).toBe(3150);
+    expect(getPurchasePriceForFace(data.settings, 10000)).toBeNull();
+    const settings = rememberPurchasePrice(data.settings, 10000, 8200);
+    expect(getPurchasePriceForFace(settings, 10000)).toBe(8200);
+    expect(getPurchasePriceForFace(settings, 4000)).toBe(3150);
+    expect(getPurchasePriceForFace(rememberPurchasePrice(settings, 4000, 3200), 4000)).toBe(3200);
+    expect(normalizeAppData({ ...data, settings }).data.settings.purchasePricesByFaceCents).toEqual(settings.purchasePricesByFaceCents);
+    expect(() => rememberPurchasePrice(settings, 4000, 5000)).toThrow();
+  });
+
   it("uses integer cents and rejects invalid decimal precision", () => {
     expect(parseLkrToCents("1,250.05")).toBe(125005);
     expect(parseLkrToCents("40")).toBe(4000);
@@ -76,6 +92,20 @@ describe("money and dates", () => {
 });
 
 describe("seller ledger calculations", () => {
+  it("adds dated dues to the existing balance and preserves their timestamps", () => {
+    const data = createEmptyAppData();
+    const first = createSellerCredit("c1", "seller-1", "2026-12-24T10:30:12", 100000, "", "2026-12-24T10:30:12Z");
+    const second = createSellerCredit("c2", "seller-1", "2026-12-25T14:15:30", 10000, "", "2026-12-25T14:15:30Z");
+    data.sellerTransactions.push(second, first);
+    expect(getSellerBalanceCents("seller-1", data.sellerTransactions)).toBe(110000);
+    expect(getSellerLedger("seller-1", data.sellerTransactions).map((row) => row.runningBalanceCents)).toEqual([100000, 110000]);
+    expect(second.date).toBe("2026-12-25");
+    expect(second.occurredAt).toBe(new Date("2026-12-25T14:15:30").toISOString());
+    expect(calculateDailyTotals("2026-12-25", data.sellerTransactions).creditGivenCents).toBe(10000);
+    expect(normalizeAppData(data).data.sellerTransactions).toEqual(data.sellerTransactions);
+    expect(() => createSellerCredit("bad", "seller-1", "2026-02-30T10:00", 100, "", "")).toThrow();
+  });
+
   it("calculates seller ticket bill after commission", () => {
     expect(calculateTicketBillCents(3, 4000, 500)).toBe(10500);
     expect(() => calculateTicketBillCents(0, 4000, 0)).toThrow("Quantity");
@@ -165,6 +195,23 @@ describe("agent inventory and payable", () => {
     corrected.sellerTransactions.push(sellerSale({ allocations: allocation.allocations }));
     expect(() => correctUnusedBatchPrice(corrected, "batch", 3100)).toThrow("already has sales");
     expect(data.supplierTransactions[0].commissionPerTicketCents).toBe(250);
+  });
+
+  it("updates linked costs and payable when correcting a batch price", () => {
+    const data = createEmptyAppData();
+    data.supplierTransactions.push(ticketBatch("batch", "NLB", 1000, 250));
+    data.sellerTransactions.push(sellerSale({
+      quantity: 1, grossValueCents: 4000, netBillCents: 3250,
+      commissionEarnedCents: 250, purchaseCostCents: 3750, sellerDiscountCents: 750,
+      allocations: [{ supplierTransactionId: "batch", quantity: 1 }],
+    }));
+    const corrected = correctBatchPurchasePrices(data, { batch: 3150 });
+    expect(getSupplierBalanceCents("NLB", corrected.supplierTransactions)).toBe(3150000);
+    expect(corrected.sellerTransactions[0].purchaseCostCents).toBe(3150);
+    expect(corrected.sellerTransactions[0].commissionEarnedCents).toBe(850);
+    expect(calculateDailyTotals("2026-12-24", corrected.sellerTransactions).netProfitCents).toBe(100);
+    expect(data.sellerTransactions[0].purchaseCostCents).toBe(3750);
+    expect(() => correctBatchPurchasePrices(data, { batch: 4100 })).toThrow();
   });
 
   it("allocates shared stock across suppliers and calculates the purchase cost", () => {

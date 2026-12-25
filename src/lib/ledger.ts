@@ -15,7 +15,7 @@ export interface TicketAllocation {
 
 export interface SellerTransaction {
   id: string;
-  kind: "sale" | "payment" | "opening";
+  kind: "sale" | "payment" | "opening" | "credit";
   sellerId: string | null;
   date: string;
   agentId: SupplierId | null;
@@ -33,6 +33,8 @@ export interface SellerTransaction {
   allocations: TicketAllocation[];
   note: string;
   createdAt: string;
+  /** Actual time of a manually recorded due, stored as an ISO timestamp. */
+  occurredAt?: string;
 }
 
 export interface SupplierTransaction {
@@ -56,6 +58,7 @@ export interface AppSettings {
   defaultSellerCommissionCents: number | null;
   defaultLendingPriceCents?: number;
   defaultPurchasePriceCents?: number;
+  purchasePricesByFaceCents?: Record<string, number>;
   pricingDefaultsVersion?: 2;
 }
 
@@ -108,6 +111,7 @@ export function createEmptyAppData(): AppData {
       defaultSellerCommissionCents: null,
       defaultLendingPriceCents: DEFAULT_LENDING_PRICE_CENTS,
       defaultPurchasePriceCents: DEFAULT_PURCHASE_PRICE_CENTS,
+      purchasePricesByFaceCents: { [DEFAULT_TICKET_PRICE_CENTS]: DEFAULT_PURCHASE_PRICE_CENTS },
       pricingDefaultsVersion: 2,
     },
     legacyArchive: null,
@@ -141,7 +145,7 @@ function isSellerTransaction(value: unknown): value is SellerTransaction {
   return (
     isRecord(value) &&
     typeof value.id === "string" &&
-    (value.kind === "sale" || value.kind === "payment" || value.kind === "opening") &&
+    (value.kind === "sale" || value.kind === "payment" || value.kind === "opening" || value.kind === "credit") &&
     (typeof value.sellerId === "string" || value.sellerId === null) &&
     typeof value.date === "string" &&
     isValidDateKey(value.date) &&
@@ -155,6 +159,7 @@ function isSellerTransaction(value: unknown): value is SellerTransaction {
     (value.lendingPriceCents === undefined || isSafeNonNegativeInteger(value.lendingPriceCents)) &&
     (value.purchaseCostCents === undefined || isSafeNonNegativeInteger(value.purchaseCostCents)) &&
     (value.sellerDiscountCents === undefined || Number.isSafeInteger(value.sellerDiscountCents)) &&
+    (value.occurredAt === undefined || (typeof value.occurredAt === "string" && !Number.isNaN(Date.parse(value.occurredAt)))) &&
     isSafeNonNegativeInteger(value.cashReceivedCents) &&
     Array.isArray(value.allocations) &&
     value.allocations.every(
@@ -209,6 +214,21 @@ export function normalizeAppData(value: unknown): { data: AppData; migrated: boo
   // Update the previous built-in price pair while retaining other saved defaults.
   const previousDefaultPrices = settings.pricingDefaultsVersion !== 2 && settings.defaultPurchasePriceCents === 3250 &&
     settings.defaultLendingPriceCents === 3350;
+  const defaultPurchasePrice = !previousDefaultPrices && isSafeNonNegativeInteger(settings.defaultPurchasePriceCents)
+    ? settings.defaultPurchasePriceCents : DEFAULT_PURCHASE_PRICE_CENTS;
+  const purchasePrices: Record<string, number> = {};
+  if (isRecord(settings.purchasePricesByFaceCents)) {
+    for (const [face, price] of Object.entries(settings.purchasePricesByFaceCents)) {
+      const faceCents = Number(face);
+      if (Number.isSafeInteger(faceCents) && faceCents > 0 && isSafeNonNegativeInteger(price) && price > 0 && price <= faceCents) {
+        purchasePrices[String(faceCents)] = price;
+      }
+    }
+  }
+  if (defaultPurchasePrice > 0 && defaultPurchasePrice <= Number(settings.defaultTicketPriceCents) &&
+    purchasePrices[String(settings.defaultTicketPriceCents)] === undefined) {
+    purchasePrices[String(settings.defaultTicketPriceCents)] = defaultPurchasePrice;
+  }
   const supplierCommission = isRecord(settings.defaultSupplierCommissionCents)
     ? settings.defaultSupplierCommissionCents
     : {};
@@ -243,13 +263,31 @@ export function normalizeAppData(value: unknown): { data: AppData; migrated: boo
         defaultSellerCommissionCents: settings.defaultSellerCommissionCents,
         defaultLendingPriceCents: !previousDefaultPrices && isSafeNonNegativeInteger(settings.defaultLendingPriceCents)
           ? settings.defaultLendingPriceCents : DEFAULT_LENDING_PRICE_CENTS,
-        defaultPurchasePriceCents: !previousDefaultPrices && isSafeNonNegativeInteger(settings.defaultPurchasePriceCents)
-          ? settings.defaultPurchasePriceCents : DEFAULT_PURCHASE_PRICE_CENTS,
+        defaultPurchasePriceCents: defaultPurchasePrice,
+        purchasePricesByFaceCents: purchasePrices,
         pricingDefaultsVersion: 2,
       },
       legacyArchive: value.legacyArchive ?? null,
     },
     migrated: false,
+  };
+}
+
+export function getPurchasePriceForFace(settings: AppSettings, faceCents: number | null): number | null {
+  if (faceCents === null || !Number.isSafeInteger(faceCents) || faceCents <= 0) return null;
+  const price = settings.purchasePricesByFaceCents?.[String(faceCents)] ??
+    (faceCents === settings.defaultTicketPriceCents ? settings.defaultPurchasePriceCents : undefined);
+  return price !== undefined && Number.isSafeInteger(price) && price > 0 && price <= faceCents ? price : null;
+}
+
+export function rememberPurchasePrice(settings: AppSettings, faceCents: number, priceCents: number): AppSettings {
+  if (!Number.isSafeInteger(faceCents) || !Number.isSafeInteger(priceCents) || priceCents <= 0 || priceCents > faceCents) {
+    throw new Error("Invalid ticket purchase price.");
+  }
+  return {
+    ...settings,
+    ...(faceCents === settings.defaultTicketPriceCents ? { defaultPurchasePriceCents: priceCents } : {}),
+    purchasePricesByFaceCents: { ...settings.purchasePricesByFaceCents, [faceCents]: priceCents },
   };
 }
 
@@ -326,7 +364,7 @@ export function getSellerLedger(
     .sort(
       (left, right) =>
         left.date.localeCompare(right.date) ||
-        left.createdAt.localeCompare(right.createdAt) ||
+        (left.occurredAt ?? left.createdAt).localeCompare(right.occurredAt ?? right.createdAt) ||
         left.id.localeCompare(right.id),
     );
   let runningBalanceCents = 0;
@@ -334,6 +372,23 @@ export function getSellerLedger(
     runningBalanceCents += transaction.netBillCents - transaction.cashReceivedCents;
     return { transaction, runningBalanceCents };
   });
+}
+
+export function createSellerCredit(
+  id: string, sellerId: string, localDateTime: string, amountCents: number, note: string, createdAt: string,
+): SellerTransaction {
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(localDateTime);
+  const time = new Date(localDateTime);
+  if (!sellerId || !match || !isValidDateKey(match[1]) || Number(match[2]) > 23 || Number(match[3]) > 59 ||
+    Number(match[4] ?? 0) > 59 || Number.isNaN(time.getTime()) || !isSafeNonNegativeInteger(amountCents) || amountCents <= 0) {
+    throw new Error("Invalid due amount or date and time.");
+  }
+  return {
+    id, kind: "credit", sellerId, date: match[1], occurredAt: time.toISOString(), createdAt,
+    agentId: null, ticketPriceCents: null, quantity: 0, grossValueCents: 0,
+    netBillCents: amountCents, sellerCommissionPerTicketCents: 0, commissionEarnedCents: 0,
+    cashReceivedCents: 0, allocations: [], note,
+  };
 }
 
 export function getSupplierBalanceCents(
@@ -470,6 +525,12 @@ export function getSellerDiscountCents(sale: SellerTransaction): number {
   return sale.sellerDiscountCents ?? sale.quantity * sale.sellerCommissionPerTicketCents;
 }
 
+export function getSaleProfitCents(sale: SellerTransaction): number {
+  return sale.purchaseCostCents !== undefined
+    ? sale.netBillCents - sale.purchaseCostCents
+    : sale.commissionEarnedCents - getSellerDiscountCents(sale);
+}
+
 export function correctUnusedBatchPrice(data: AppData, batchId: string, purchasePrice: number): AppData {
   const batch = data.supplierTransactions.find((entry) => entry.id === batchId && entry.kind === "tickets");
   if (!batch || batch.ticketPriceCents === null || !Number.isSafeInteger(purchasePrice) ||
@@ -488,6 +549,42 @@ export function correctUnusedBatchPrice(data: AppData, batchId: string, purchase
       ? { ...entry, commissionPerTicketCents: commission, netPayableCents: netPayable }
       : entry),
   };
+}
+
+/** Correct actual batch costs and keep all linked sale cost/profit snapshots consistent. */
+export function correctBatchPurchasePrices(data: AppData, prices: Record<string, number>): AppData {
+  const changes = new Map<string, { oldPrice: number; newPrice: number; face: number }>();
+  for (const [id, price] of Object.entries(prices)) {
+    const batch = data.supplierTransactions.find((item) => item.id === id && item.kind === "tickets");
+    if (!batch || batch.ticketPriceCents === null || !Number.isSafeInteger(price) || price <= 0 || price > batch.ticketPriceCents) {
+      throw new Error("Invalid purchase price.");
+    }
+    const oldPrice = batch.ticketPriceCents - batch.commissionPerTicketCents;
+    if (price !== oldPrice) changes.set(id, { oldPrice, newPrice: price, face: batch.ticketPriceCents });
+  }
+  const supplierTransactions = data.supplierTransactions.map((batch) => {
+    const change = changes.get(batch.id);
+    if (!change) return batch;
+    const netPayableCents = change.newPrice * batch.quantity;
+    if (!Number.isSafeInteger(netPayableCents)) throw new Error("Ticket total is too large.");
+    return { ...batch, commissionPerTicketCents: change.face - change.newPrice, netPayableCents };
+  });
+  const sellerTransactions = data.sellerTransactions.map((sale) => {
+    if (sale.kind !== "sale") return sale;
+    const costChange = sale.allocations.reduce((total, allocation) => {
+      const change = changes.get(allocation.supplierTransactionId);
+      return total + (change ? (change.newPrice - change.oldPrice) * allocation.quantity : 0);
+    }, 0);
+    if (!costChange) return sale;
+    const commissionEarnedCents = sale.commissionEarnedCents - costChange;
+    const purchaseCostCents = sale.purchaseCostCents === undefined ? undefined : sale.purchaseCostCents + costChange;
+    if (!Number.isSafeInteger(commissionEarnedCents) || commissionEarnedCents < 0 ||
+      (purchaseCostCents !== undefined && (!Number.isSafeInteger(purchaseCostCents) || purchaseCostCents < 0))) {
+      throw new Error("Linked sale costs could not be updated.");
+    }
+    return { ...sale, commissionEarnedCents, ...(purchaseCostCents === undefined ? {} : { purchaseCostCents }) };
+  });
+  return { ...data, supplierTransactions, sellerTransactions };
 }
 
 export function countSoldBySupplier(
@@ -579,7 +676,8 @@ export function calculateDailyTotals(
       (total, transaction) =>
         total + Math.max(0, transaction.netBillCents - transaction.cashReceivedCents),
       0,
-    );
+    ) + dayTransactions.filter((entry) => entry.kind === "credit")
+      .reduce((total, entry) => total + entry.netBillCents, 0);
   const receivableChangeCents = dayTransactions
     .filter((transaction) => transaction.sellerId !== null)
     .reduce(
@@ -607,6 +705,6 @@ export function calculateDailyTotals(
     dueReducedCents: Math.max(0, -receivableChangeCents),
     commissionEarnedCents,
     sellerCommissionCents,
-    netProfitCents: commissionEarnedCents - sellerCommissionCents,
+    netProfitCents: ticketSales.reduce((total, sale) => total + getSaleProfitCents(sale), 0),
   };
 }

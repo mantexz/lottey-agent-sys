@@ -2,6 +2,7 @@ import {
   calculateDailyTotals,
   countSoldBySupplier,
   getSellerDiscountCents,
+  getSaleProfitCents,
   getSellerBalanceCents,
   getSupplierBalanceCents,
   isValidDateKey,
@@ -103,6 +104,7 @@ export function getMonthlyReport(data: AppData, year: number, month: number): Mo
   let creditGivenCents = 0;
   let commissionEarnedCents = 0;
   let sellerCommissionCents = 0;
+  let netProfitCents = 0;
 
   for (const transaction of data.supplierTransactions) {
     if (transaction.date < from || transaction.date > to) continue;
@@ -118,6 +120,7 @@ export function getMonthlyReport(data: AppData, year: number, month: number): Mo
       continue;
     }
     cashCollectedCents += transaction.cashReceivedCents;
+    if (transaction.kind === "credit") creditGivenCents += transaction.netBillCents;
     if (transaction.kind !== "sale") continue;
     const counts = countSoldBySupplier(transaction, data.supplierTransactions);
     ticketsSoldByAgent.NLB += counts.NLB;
@@ -131,6 +134,7 @@ export function getMonthlyReport(data: AppData, year: number, month: number): Mo
     }
     commissionEarnedCents += transaction.commissionEarnedCents;
     sellerCommissionCents += getSellerDiscountCents(transaction);
+    netProfitCents += getSaleProfitCents(transaction);
   }
 
   const outstandingReceivablesCents = data.sellers.reduce(
@@ -162,7 +166,7 @@ export function getMonthlyReport(data: AppData, year: number, month: number): Mo
     creditGivenCents,
     commissionEarnedCents,
     sellerCommissionCents,
-    netProfitCents: commissionEarnedCents - sellerCommissionCents,
+    netProfitCents,
     paidToAgentsByAgentCents,
     paidToAgentsCents,
     outstandingReceivablesCents,
