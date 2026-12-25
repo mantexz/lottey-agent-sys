@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import {
   allocatePooledTickets,
@@ -36,7 +37,8 @@ import {
   type SupplierId,
   type SupplierTransaction,
 } from "@/lib/ledger";
-import { getDailyReport, getMonthlyReport, getSalesTrend, reportCsv, type SalesTrendDay } from "@/lib/reports";
+import { getDailyReport, getMonthlyReport, getSalesTrend, type SalesTrendDay } from "@/lib/reports";
+import { getReportTables, type ReportRow } from "@/lib/reportTables";
 import { checkData, exportDataFile, importDataFile, type DataCheck } from "@/lib/dataTransfer";
 import { en } from "@/locales/en";
 import { si } from "@/locales/si";
@@ -165,6 +167,7 @@ export default function App() {
   const [verification, setVerification] = useState<{ check: DataCheck; matches: boolean } | null>(null);
   const [transferNotice, setTransferNotice] = useState("");
   const [chartMeasure, setChartMeasure] = useState<"tickets" | "sales">("tickets");
+  const [reportExportNotice, setReportExportNotice] = useState("");
   const skipImportedPersist = useRef(false);
   const importFileInput = useRef<HTMLInputElement>(null);
   const skipFirstPersist = useRef(true);
@@ -292,7 +295,7 @@ export default function App() {
       // Stock may not yet be available for the selected date.
     }
   }
-  const selectedMonthlyReport = monthlyReport;
+  const reportTables = useMemo(() => getReportTables(data, reportDate, monthlyValue), [data, reportDate, monthlyValue]);
   const correctingBatch = data.supplierTransactions.find((batch) => batch.id === correctingBatchId);
   const correctedUnitPrice = parseLkrToCents(correctionPrice);
   const supplierSummary = getSupplierAccountSummary(activeAgent, data.supplierTransactions);
@@ -635,14 +638,14 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function exportReport(report: ReturnType<typeof getDailyReport> | ReturnType<typeof getMonthlyReport>) {
-    const blob = new Blob([reportCsv(report)], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "lottery-report.csv";
-    anchor.click();
-    URL.revokeObjectURL(url);
+  async function exportExcelReport() {
+    try {
+      if (typeof window.lotteryDesk.exportReportWorkbook !== "function") throw new Error("Restart the desktop app to enable Excel export.");
+      const file = await window.lotteryDesk.exportReportWorkbook(JSON.stringify(data), reportDate, monthlyValue);
+      setReportExportNotice(file ? "reportExported" : "");
+    } catch (error) {
+      setReportExportNotice(`${t("reportExportFailed")} ${error instanceof Error ? error.message : ""}`);
+    }
   }
 
   function downloadArchive() {
@@ -969,7 +972,20 @@ export default function App() {
           )}
 
           {page === "reports" && (
-            <div className="report-layout">
+            <>
+            <div className="report-layout screen-report">
+              <section className="panel">
+                <PanelHeading title={t("reportExportTitle")} subtitle={t("reportExportHelp")} />
+                <div className="report-toolbar">
+                  <Field label={t("selectDate")}><input type="date" value={reportDate} onChange={(event) => { if (isValidDateKey(event.target.value)) setReportDate(event.target.value); }} /></Field>
+                  <Field label={t("selectMonth")}><input type="month" value={monthlyValue} min="2000-01" max="9999-12" onChange={(event) => {
+                    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value) && Number(event.target.value.slice(0, 4)) >= 2000) setMonthlyValue(event.target.value);
+                  }} /></Field>
+                  <button className="button button-primary" onClick={exportExcelReport}><Download size={17} />{t("exportExcel")}</button>
+                  <button className="button button-secondary" onClick={() => window.print()}><Printer size={17} />{t("printPdf")}</button>
+                </div>
+                {reportExportNotice && <p className="help-text" role="status">{t(reportExportNotice)}</p>}
+              </section>
               <section className="panel">
                 <PanelHeading title={t("salesChart")} subtitle={t("salesChartHelp")} />
                 <div className="chart-controls">
@@ -980,7 +996,6 @@ export default function App() {
               </section>
               <section className="panel">
                 <PanelHeading title={t("dailyReport")} />
-                <div className="report-toolbar"><Field label={t("selectDate")}><input type="date" value={reportDate} onChange={(event) => { if (isValidDateKey(event.target.value)) setReportDate(event.target.value); }} /></Field><button className="button button-secondary" onClick={() => exportReport(dailyReport)}><Download size={17} />{t("exportCsv")}</button><button className="button button-secondary" onClick={() => window.print()}><Printer size={17} />{t("printPdf")}</button></div>
                 <ReportGrid items={[
                   [t("nlbTicketsSold"), dailyReport.ticketsSoldByAgent.NLB],
                   [t("dlbTicketsSold"), dailyReport.ticketsSoldByAgent.DLB],
@@ -996,7 +1011,6 @@ export default function App() {
               </section>
               <section className="panel">
                 <PanelHeading title={t("monthlyReport")} />
-                <div className="report-toolbar"><Field label={t("selectMonth")}><input type="month" value={monthlyValue} onChange={(event) => { if (/^\d{4}-\d{2}$/.test(event.target.value)) setMonthlyValue(event.target.value); }} /></Field><button className="button button-secondary" onClick={() => exportReport(selectedMonthlyReport)}><Download size={17} />{t("exportCsv")}</button></div>
                 <ReportGrid items={[
                   [t("nlbTicketsBought"), monthlyReport.ticketsPurchasedByAgent.NLB],
                   [t("dlbTicketsBought"), monthlyReport.ticketsPurchasedByAgent.DLB],
@@ -1016,6 +1030,8 @@ export default function App() {
                 <p className="help-text">{t("reportsNote")}</p>
               </section>
             </div>
+            <PrintReport tables={reportTables} />
+            </>
           )}
 
           {page === "settings" && (
@@ -1099,6 +1115,32 @@ export default function App() {
 
 function formatInputCents(cents: number) {
   return (cents / 100).toFixed(2);
+}
+
+function PrintReport({ tables }: { tables: ReturnType<typeof getReportTables> }) {
+  const month = tables.monthLabel;
+  const date = new Intl.DateTimeFormat("en-US", { month: "2-digit", day: "2-digit", year: "numeric", timeZone: "UTC" })
+    .format(new Date(`${tables.date}T00:00:00Z`));
+  function tableRows(rows: ReportRow[]) {
+    return rows.map((row) => <tr key={row.label} className={row.highlight ? "print-highlight" : undefined}>
+      <th scope="row">{row.label}</th>
+      {row.values.map((value, index) => <td key={index}>{value === null ? "—" : row.unit === "money" ? moneyText(Math.round(value * 100)) : value.toLocaleString("en-US")}</td>)}
+    </tr>);
+  }
+  return createPortal(<div className="print-report">
+    <header><h1>NLB &amp; DLB Lottery Sales &amp; Profit Report</h1><p>Report date {date} · Selected month {month}</p></header>
+    <div className="print-summary-grid">
+      <section><h2>Daily Sales Summary · {date}</h2><table><thead><tr><th>Metric</th><th>Value</th></tr></thead><tbody>{tableRows(tables.dailyRows)}</tbody></table></section>
+      <section><h2>Monthly Summary &amp; Profit · {month}</h2><table><thead><tr><th>Metric</th><th>NLB</th><th>DLB</th><th>Total</th></tr></thead><tbody>{tableRows(tables.monthlyRows)}</tbody></table></section>
+    </div>
+    <section><h2>Sales Over Last 7 Days · {tables.trend[0].date} to {tables.date}</h2>
+      <table><thead><tr><th>Metric</th>{tables.trend.map((day) => <th key={day.date}>{day.date.slice(5)}</th>)}<th>7-Day Total</th></tr></thead>
+        <tbody><tr><th scope="row">Sales (billed)</th>{tables.trend.map((day) => <td key={day.date}>{moneyText(day.salesCents)}</td>)}<td>{moneyText(tables.trend.reduce((sum, day) => sum + day.salesCents, 0))}</td></tr>
+          <tr><th scope="row">Tickets sold</th>{tables.trend.map((day) => <td key={day.date}>{day.tickets}</td>)}<td>{tables.trend.reduce((sum, day) => sum + day.tickets, 0)}</td></tr></tbody>
+      </table>
+    </section>
+    <p className="print-note">{tables.notes}</p>
+  </div>, document.body);
 }
 
 function DataSummary({ check, label }: { check: DataCheck; label: (key: string) => string }) {

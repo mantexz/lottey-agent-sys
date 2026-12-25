@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "concurrently -k \"vite --host 127.0.0.1\" \"wait-on http://127.0.0.1:5173 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 npm run electron:dev\"",
     "electron:dev": "npm run build:electron && electron .",
-    "build:electron": "esbuild electron/main.ts --bundle --platform=node --format=cjs --external:electron --external:sql.js --outfile=dist-electron/main.cjs && esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/preload.cjs",
+    "build:electron": "esbuild electron/main.ts --bundle --platform=node --format=cjs --external:electron --external:sql.js --external:exceljs --outfile=dist-electron/main.cjs && esbuild electron/preload.ts --bundle --platform=node --format=cjs --external:electron --outfile=dist-electron/preload.cjs",
     "build": "npm run build:electron && vite build",
     "dist:win": "npm run build && electron-builder --win nsis",
     "start": "electron .",
@@ -16,6 +16,7 @@
   "dependencies": {
     "@fontsource/inter": "^5.3.2",
     "@fontsource/noto-sans-sinhala": "^5.3.1",
+    "exceljs": "^4.4.0",
     "lucide-react": "^1.96.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",

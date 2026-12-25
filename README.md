@@ -14,7 +14,7 @@ Price defaults can be changed in Settings. Existing transactions retain their re
 
 - Create sellers and record opening balances, payments and ticket distributions.
 - Record supplier payments and opening payables.
-- Review daily and monthly reports and export CSV files.
+- Review daily and monthly reports. In **Reports**, select a date and month, then export a formatted Excel workbook (`.xlsx`) or print the compact accounting tables to PDF.
 - Select English or Sinhala.
 - Create a manual database backup in Settings. Automatic copies are stored in the application data folder's `backups` directory.
 - In **Settings → Data and backups**, verify saved records, export all business data as a portable JSON file, or import a previous export. Import replaces current records after confirmation and creates a pre-import SQLite backup.
@@ -45,4 +45,6 @@ The installer is written to `release/`. Building the installer requires internet
 The database is saved in Electron's per-user application data folder. The app is intended for a single computer and does not synchronize records between computers. Copy a backup to a separate safe location periodically.
 
 Before upgrading, export all data from Settings and keep the JSON file somewhere safe. In the new installation, select **Import data**, review the record counts, and confirm. The portable file includes sellers, transactions, price settings and any archived previous-version records. The app checks the file format and record references before importing.
+
+The Excel report includes daily and monthly summaries and a seven-day sales table with formula totals. Supplier splits follow ticket allocations. Seller payments without a supplier are included in combined cash only.
 

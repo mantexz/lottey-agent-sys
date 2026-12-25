@@ -1,4 +1,9 @@
 export const si: Record<string, string> = {
+  reportExportTitle: "ගිණුම් වාර්තාව අපනයනය",
+  reportExportHelp: "Excel ගොනුව හෝ මුද්‍රණය සඳහා දිනය සහ මාසය තෝරන්න.",
+  exportExcel: "Excel වෙත අපනයනය (.xlsx)",
+  reportExported: "Excel ගොනුව සාර්ථකව සුරැකිණි.",
+  reportExportFailed: "Excel ගොනුව අපනයනය කළ නොහැකි විය.",
   supplierAccount: "සැපයුම්කරුගේ ගිණුම් සාරාංශය",
   ticketPurchases: "ටිකට් ගැනුම්",
   amountPaidTo: "ගෙවූ මුදල",

@@ -9,6 +9,7 @@ declare global {
       exportData(contents: string): Promise<string | null>;
       openData(): Promise<string | null>;
       importData(payload: string): Promise<number>;
+      exportReportWorkbook(payload: string, date: string, month: string): Promise<string | null>;
       openExternal(url: string): Promise<void>;
     };
   }

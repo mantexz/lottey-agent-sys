@@ -123,6 +123,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .agent-tab.selected { color: white; border-color: var(--green); background: var(--green); }
 
 .report-layout { display: grid; gap: 20px; }
+.print-report { display: none; }
 .chart-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .chart-scroll { overflow-x: auto; }
 .sales-chart { display: grid; min-width: 500px; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 12px; }
@@ -192,12 +193,41 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
   .form-actions .button { flex: 1; }
 }
 
-@page { size: portrait; margin: 12mm; }
+@page { size: A4 landscape; margin: 9mm; }
 @media print {
-  body { min-width: 0; background: white; font-size: 10pt; }
-  .sidebar, .topbar, .button, .toast, .icon-button, .text-button { display: none !important; }
+  html, body { width: auto; height: auto; min-width: 0; min-height: 0; margin: 0; padding: 0; }
+  body { background: white; font-size: 10pt; }
+  .sidebar, .topbar, .button, .toast, .icon-button, .text-button, .notice, .modal-backdrop { display: none !important; }
   .main-area { margin: 0; }
   .page-content { display: block; width: 100%; padding: 0; }
   .panel, .metric-card { margin-bottom: 12px; border-color: #ccc; box-shadow: none; break-inside: avoid; }
   .report-item { padding: 8px; }
+  /* The report is a direct body child. Remove the app root from print flow. */
+  body:has(> .print-report) > :not(.print-report) { display: none !important; }
+  .screen-report { display: none !important; }
+  .print-report {
+    display: block;
+    position: static;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    page: auto;
+    break-before: auto !important;
+    page-break-before: auto !important;
+    break-after: auto;
+    color: #172019;
+    font: 9pt/1.25 Arial, sans-serif;
+  }
+  .print-report header { border-bottom: 2px solid #1d503a; margin-bottom: 8pt; padding-bottom: 5pt; }
+  .print-report h1 { margin: 0; font-size: 17pt; }
+  .print-report header p { margin: 3pt 0 0; }
+  .print-summary-grid { display: grid; grid-template-columns: 0.8fr 1.6fr; gap: 12pt; align-items: start; }
+  .print-report section { margin: 0 0 8pt; break-inside: avoid; }
+  .print-report h2 { margin: 0 0 4pt; color: #1d503a; font-size: 11pt; }
+  .print-report table { width: 100%; border-collapse: collapse; font-size: 8.5pt; }
+  .print-report th, .print-report td { border: 0.5pt solid #a8b6aa; padding: 3pt 4pt; text-align: right; white-space: nowrap; }
+  .print-report th:first-child { text-align: left; white-space: normal; }
+  .print-report thead th, .print-highlight th, .print-highlight td { background: #e9f2eb; font-weight: bold; }
+  .print-note { margin: 2pt 0 0; font-size: 8pt; }
 }

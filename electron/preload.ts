@@ -7,5 +7,6 @@ contextBridge.exposeInMainWorld("lotteryDesk", {
   exportData: (contents: string) => ipcRenderer.invoke("data:export", contents),
   openData: () => ipcRenderer.invoke("data:open"),
   importData: (payload: string) => ipcRenderer.invoke("data:import", payload),
+  exportReportWorkbook: (payload: string, date: string, month: string) => ipcRenderer.invoke("report:excel", payload, date, month),
   openExternal: (url: string) => ipcRenderer.invoke("external:open", url),
 });

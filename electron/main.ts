@@ -2,6 +2,8 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import initSqlJs, { type Database } from "sql.js";
+import { normalizeAppData } from "../src/lib/ledger";
+import { createReportWorkbook } from "./reportWorkbook";
 
 let database: Database;
 let databasePath = "";
@@ -150,6 +152,23 @@ app.whenReady().then(async () => {
     setInterval(createAutomaticDailyBackup, 60 * 60 * 1000);
     ipcMain.handle("state:load", () => loadState());
     ipcMain.handle("state:save", (_event, payload: unknown) => saveState(payload));
+    ipcMain.handle("report:excel", async (_event, payload: unknown, date: unknown, month: unknown) => {
+      if (typeof payload !== "string" || payload.length > 10_000_000 || typeof date !== "string" || typeof month !== "string") {
+        throw new Error("Invalid report data.");
+      }
+      const normalized = normalizeAppData(JSON.parse(payload));
+      if (normalized.migrated) throw new Error("Invalid report records.");
+      const workbook = createReportWorkbook(normalized.data, date, month);
+      const result = await showSaveDialog({
+        title: "Export Excel report",
+        defaultPath: path.join(app.getPath("documents"), `lottery-sales-profit-${date}.xlsx`),
+        filters: [{ name: "Excel workbook", extensions: ["xlsx"] }],
+      });
+      if (result.canceled || !result.filePath) return null;
+      const buffer = await workbook.xlsx.writeBuffer();
+      fs.writeFileSync(result.filePath, Buffer.from(buffer));
+      return result.filePath;
+    });
     ipcMain.handle("data:export", async (_event, contents: unknown) => {
       if (typeof contents !== "string" || contents.length > 10_000_000) throw new Error("Invalid export.");
       const result = await showSaveDialog({

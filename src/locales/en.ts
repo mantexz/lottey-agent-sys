@@ -1,4 +1,9 @@
 export const en: Record<string, string> = {
+  reportExportTitle: "Export accounting report",
+  reportExportHelp: "Choose the daily date and month for the Excel workbook or compact print view.",
+  exportExcel: "Export to Excel (.xlsx)",
+  reportExported: "Excel workbook saved successfully.",
+  reportExportFailed: "Could not export the Excel workbook.",
   supplierAccount: "Supplier account summary",
   ticketPurchases: "Ticket purchases",
   amountPaidTo: "Amount paid to",
