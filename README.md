@@ -1,49 +1,48 @@
 # Lottery Agent Desk
 
-An offline-first Windows desktop application for recording lottery ticket deliveries, sales, customer credit, and payments. The application stores its SQLite database on the computer and does not require an online account or hosted service.
+An offline-first Windows desktop application for recording lottery ticket purchases, customer distributions, seller balances and supplier payments. Records are stored locally in SQLite.
 
-## Implemented workflows
+## Ticket distribution
 
-- **Winning tickets:** reject duplicate lottery/draw/serial records, refer prizes above the configured limit to the board, record supplier handovers, and apply customer/supplier credit only after confirmation.
-- **Supplier accounts:** opening balances, delivery costs, returns, cash payments, supplier-linked deposits, and credited winning tickets appear in a calculated ledger.
-- **Bank and cash:** record deposits by bank account, optionally link them to a supplier, and enter cash expenses.
-- **Day close:** calculate expected cash from opening cash and the day's recorded inflows/outflows. A variance requires a note. Closing blocks new daily entries until the owner reopens the day with a recorded reason.
-- **Reports:** review daily, weekly, monthly-to-date, or custom date ranges; download an Excel-compatible CSV or use the print dialog to save a PDF.
-- **Customer reminders:** prepare a balance reminder and open WhatsApp or SMS on the computer. The app does not send messages automatically.
-- **Languages:** English and Sinhala can be selected. Translations cover the main navigation and many workflow labels; some detailed forms and notices remain in English.
-- **Offline use:** app records remain on this computer and continue to work without an online account or service.
+Record incoming batches under **NLB & DLB**, including the ticket face value and the actual purchase price per ticket. Customer distributions use shared stock automatically, in receipt-date order. The Daily Entry screen shows tickets remaining as of the selected date.
 
-Supplier handover receipts currently store a receipt reference and the receiving representative's name; photo attachments are not implemented yet. Excel export is CSV rather than a native `.xlsx` workbook.
+Enter the price charged to the customer for each distribution. Prices can be changed per entry. For example, a ticket with a face value of Rs. 40 bought for Rs. 31.50 and distributed for Rs. 32.50 earns Rs. 1.00 in profit. A seller can pay immediately or carry a balance. Walk-in cash sales are recorded as paid in full.
+
+Price defaults can be changed in Settings. Existing transactions retain their recorded amounts. Older records retain their original supplier assignments.
+
+## Other workflows
+
+- Create sellers and record opening balances, payments and ticket distributions.
+- Record supplier payments and opening payables.
+- Review daily and monthly reports and export CSV files.
+- Select English or Sinhala.
+- Create a manual database backup in Settings. Automatic copies are stored in the application data folder's `backups` directory.
+- In **Settings → Data and backups**, verify saved records, export all business data as a portable JSON file, or import a previous export. Import replaces current records after confirmation and creates a pre-import SQLite backup.
+- View seven-day sales bar charts on Daily Entry and Reports. Switch between ticket counts and billed sales value.
 
 ## Development
 
-Requirements: Node.js 22 or later and npm.
+Requires Node.js 22 or later and npm.
 
 ```powershell
 npm install
 npm run dev
 ```
 
-The development command starts the desktop window and its local Vite development server.
-
-## Build a Windows installer
-
-```powershell
-npm run dist:win
-```
-
-The NSIS installer is written to `release/`. The current build is `release/Lottery Agent Desk Setup 0.1.0.exe` (64-bit). Building requires internet access to download Electron and installer tooling; the generated installer includes the runtime for end users.
-
-## Checks
+## Checks and Windows installer
 
 ```powershell
 npm test
 npm run lint
 npm run build
+npm run dist:win
 ```
 
-## Local data and backups
+The installer is written to `release/`. Building the installer requires internet access for Electron and installer tooling.
 
-The SQLite database is saved in Electron's per-user application data folder. Daily copies are kept in its `backups` subfolder; a manual **Create backup** action is available in Settings. Copy a backup to another safe location periodically, especially before changing computers.
+## Local data
 
-This is a single-computer application. The local database is not synchronized to other computers.
+The database is saved in Electron's per-user application data folder. The app is intended for a single computer and does not synchronize records between computers. Copy a backup to a separate safe location periodically.
+
+Before upgrading, export all data from Settings and keep the JSON file somewhere safe. In the new installation, select **Import data**, review the record counts, and confirm. The portable file includes sellers, transactions, price settings and any archived previous-version records. The app checks the file format and record references before importing.
+

@@ -1,202 +1,217 @@
 import {
-  customerBalanceCents,
-  localDateKey,
-  supplierBalanceCents,
-  type BankDeposit,
-  type CashExpense,
-  type CustomerAccount,
-  type CustomerPayment,
-  type OpeningBalance,
-  type Purchase,
-  type Sale,
-  type SupplierOpeningBalance,
-  type SupplierPayment,
-  type TicketReturn,
-  type WinningTicket,
+  calculateDailyTotals,
+  countSoldBySupplier,
+  getSellerDiscountCents,
+  getSellerBalanceCents,
+  getSupplierBalanceCents,
+  isValidDateKey,
+  type AppData,
+  type DailyTotals,
+  type SupplierId,
 } from "./ledger";
 
-export type ReportPeriod = "daily" | "weekly" | "monthly";
+export interface DailyReport extends DailyTotals {
+  date: string;
+  ticketsPurchasedByAgent: Record<SupplierId, number>;
+  paidToAgentsByAgentCents: Record<SupplierId, number>;
+}
 
-export interface ReportSummary {
+export interface MonthlyReport {
+  year: number;
+  month: number;
   from: string;
   to: string;
-  ticketsOpening: number;
-  ticketsBought: number;
+  ticketsPurchasedByAgent: Record<SupplierId, number>;
+  ticketsSoldByAgent: Record<SupplierId, number>;
+  ticketsPurchased: number;
   ticketsSold: number;
-  ticketsReturned: number;
-  ticketsClosing: number;
-  salesCents: number;
+  grossSalesCents: number;
+  cashCollectedCents: number;
   creditGivenCents: number;
-  moneyCollectedCents: number;
-  ticketCostCents: number;
-  commissionCents: number;
-  expensesCents: number;
-  estimatedProfitCents: number;
-  customerDebtCents: number;
-  supplierDebtCents: number;
+  commissionEarnedCents: number;
+  sellerCommissionCents: number;
+  netProfitCents: number;
+  paidToAgentsByAgentCents: Record<SupplierId, number>;
+  paidToAgentsCents: number;
+  outstandingReceivablesCents: number;
+  outstandingPayablesByAgentCents: Record<SupplierId, number>;
+  outstandingPayablesCents: number;
 }
 
-export function reportDateRange(period: ReportPeriod, endDate: string): { from: string; to: string } {
-  const end = new Date(`${endDate}T12:00:00`);
-  if (Number.isNaN(end.getTime())) throw new Error("Report date is invalid.");
+export interface SalesTrendDay {
+  date: string;
+  tickets: number;
+  salesCents: number;
+}
 
-  if (period === "daily") return { from: endDate, to: endDate };
-  if (period === "weekly") {
-    const start = new Date(end);
-    start.setDate(start.getDate() - 6);
-    return { from: localDateKey(start), to: endDate };
+export function getSalesTrend(data: AppData, endingDate: string): SalesTrendDay[] {
+  if (!isValidDateKey(endingDate)) throw new Error("Report date is invalid.");
+  const end = new Date(`${endingDate}T00:00:00.000Z`);
+  return Array.from({ length: 7 }, (_, index) => {
+    const day = new Date(end);
+    day.setUTCDate(day.getUTCDate() - (6 - index));
+    const date = day.toISOString().slice(0, 10);
+    const sales = data.sellerTransactions.filter((item) => item.kind === "sale" && item.date === date);
+    return {
+      date,
+      tickets: sales.reduce((sum, item) => sum + item.quantity, 0),
+      salesCents: sales.reduce((sum, item) => sum + item.netBillCents, 0),
+    };
+  });
+}
+
+export function getDailyReport(data: AppData, date: string): DailyReport {
+  if (!isValidDateKey(date)) throw new Error("Report date is invalid.");
+  const totals = calculateDailyTotals(date, data.sellerTransactions, data.supplierTransactions);
+  const ticketsPurchasedByAgent: Record<SupplierId, number> = { NLB: 0, DLB: 0 };
+  const paidToAgentsByAgentCents: Record<SupplierId, number> = { NLB: 0, DLB: 0 };
+
+  for (const transaction of data.supplierTransactions) {
+    if (transaction.date !== date) continue;
+    if (transaction.kind === "tickets") {
+      ticketsPurchasedByAgent[transaction.agentId] += transaction.quantity;
+    }
+    if (transaction.kind === "payment") {
+      paidToAgentsByAgentCents[transaction.agentId] += transaction.amountPaidCents;
+    }
   }
-  const start = new Date(end.getFullYear(), end.getMonth(), 1, 12);
-  return { from: localDateKey(start), to: endDate };
-}
-
-function inRange(createdAt: string, from: string, to: string) {
-  const date = localDateKey(createdAt);
-  return date >= from && date <= to;
-}
-
-export function buildReportSummary(
-  from: string,
-  to: string,
-  customers: CustomerAccount[],
-  purchases: Purchase[],
-  sales: Sale[],
-  returns: TicketReturn[],
-  payments: CustomerPayment[],
-  openingBalances: OpeningBalance[],
-  winningTickets: WinningTicket[],
-  supplierPayments: SupplierPayment[],
-  deposits: BankDeposit[],
-  supplierOpeningBalances: SupplierOpeningBalance[],
-  expenses: CashExpense[],
-): ReportSummary {
-  const periodPurchases = purchases.filter((purchase) => inRange(purchase.createdAt, from, to));
-  const periodSales = sales.filter((sale) => inRange(sale.createdAt, from, to));
-  const periodReturns = returns.filter((ticketReturn) => inRange(ticketReturn.createdAt, from, to));
-  const periodPayments = payments.filter((payment) => inRange(payment.createdAt, from, to));
-  const periodExpenses = expenses.filter((expense) => inRange(expense.createdAt, from, to));
-  const ticketsBought = periodPurchases.reduce((total, purchase) => total + purchase.quantity, 0);
-  const ticketsSold = periodSales.reduce((total, sale) => total + sale.quantity, 0);
-  const ticketsReturned = periodReturns.reduce((total, ticketReturn) => total + ticketReturn.quantity, 0);
-  const receivedThroughEnd = purchases
-    .filter((purchase) => localDateKey(purchase.createdAt) <= to)
-    .reduce((total, purchase) => total + purchase.quantity, 0);
-  const soldThroughEnd = sales
-    .filter((sale) => localDateKey(sale.createdAt) <= to)
-    .reduce((total, sale) => total + sale.quantity, 0);
-  const returnedThroughEnd = returns
-    .filter((ticketReturn) => localDateKey(ticketReturn.createdAt) <= to)
-    .reduce((total, ticketReturn) => total + ticketReturn.quantity, 0);
-  const receivedBeforePeriod = purchases
-    .filter((purchase) => localDateKey(purchase.createdAt) < from)
-    .reduce((total, purchase) => total + purchase.quantity, 0);
-  const soldBeforePeriod = sales
-    .filter((sale) => localDateKey(sale.createdAt) < from)
-    .reduce((total, sale) => total + sale.quantity, 0);
-  const returnedBeforePeriod = returns
-    .filter((ticketReturn) => localDateKey(ticketReturn.createdAt) < from)
-    .reduce((total, ticketReturn) => total + ticketReturn.quantity, 0);
-  const salesCents = periodSales.reduce((total, sale) => total + sale.totalCents, 0);
-  const ticketCostCents = periodSales.reduce(
-    (total, sale) =>
-      total +
-      sale.allocations.reduce((saleCost, allocation) => {
-        const purchase = purchases.find((item) => item.id === allocation.purchaseId);
-        return saleCost + allocation.quantity * (purchase?.unitCostCents ?? 0);
-      }, 0),
-    0,
-  );
-  const commissionCents = periodSales.reduce((total, sale) => {
-    const customer = customers.find((item) => item.id === sale.customerId);
-    return total + (sale.commissionCents ?? (customer?.commissionPerTicketCents ?? 0) * sale.quantity);
-  }, 0);
-  const expensesCents = periodExpenses.reduce((total, expense) => total + expense.amountCents, 0);
-  const supplierIds = new Set([
-    ...purchases.map((purchase) => purchase.supplier),
-    ...supplierOpeningBalances.map((entry) => entry.supplierId),
-    ...supplierPayments.map((payment) => payment.supplierId),
-    ...deposits.flatMap((deposit) => deposit.supplierId ? [deposit.supplierId] : []),
-    ...winningTickets.flatMap((ticket) => ticket.supplierId ? [ticket.supplierId] : []),
-  ]);
-  const supplierDebtCents = [...supplierIds]
-    .reduce(
-      (total, supplierId) =>
-        total +
-        Math.max(
-          0,
-          supplierBalanceCents(
-            supplierId,
-            purchases,
-            returns,
-            supplierPayments,
-            deposits,
-            supplierOpeningBalances,
-            winningTickets,
-          ),
-        ),
-      0,
-    );
-  const customerDebtCents = customers.reduce(
-    (total, customer) =>
-      total +
-      Math.max(
-        0,
-        customerBalanceCents(customer.id, sales, payments, openingBalances, winningTickets),
-      ),
-    0,
-  );
 
   return {
-    from,
-    to,
-    ticketsOpening: Math.max(0, receivedBeforePeriod - soldBeforePeriod - returnedBeforePeriod),
-    ticketsBought,
-    ticketsSold,
-    ticketsReturned,
-    ticketsClosing: Math.max(0, receivedThroughEnd - soldThroughEnd - returnedThroughEnd),
-    salesCents,
-    creditGivenCents: periodSales.reduce(
-      (total, sale) => total + Math.max(0, sale.totalCents - sale.paidCents),
-      0,
-    ),
-    moneyCollectedCents:
-      periodSales.reduce((total, sale) => total + sale.paidCents, 0) +
-      periodPayments.reduce((total, payment) => total + payment.amountCents, 0),
-    ticketCostCents,
-    commissionCents,
-    expensesCents,
-    estimatedProfitCents: salesCents - ticketCostCents - expensesCents,
-    customerDebtCents,
-    supplierDebtCents,
+    ...totals,
+    date,
+    ticketsPurchasedByAgent,
+    paidToAgentsByAgentCents,
   };
 }
 
-export function reportCsv(summary: ReportSummary): string {
-  const rows: Array<[string, string | number]> = [
-    ["Report start", summary.from],
-    ["Report end", summary.to],
-    ["Opening tickets", summary.ticketsOpening],
-    ["Tickets bought", summary.ticketsBought],
-    ["Tickets sold", summary.ticketsSold],
-    ["Tickets returned", summary.ticketsReturned],
-    ["Tickets remaining at period end", summary.ticketsClosing],
-    ["Sales (LKR)", summary.salesCents / 100],
-    ["Credit given (LKR)", summary.creditGivenCents / 100],
-    ["Money collected (LKR)", summary.moneyCollectedCents / 100],
-    ["Sold ticket cost (LKR)", summary.ticketCostCents / 100],
-    ["Recorded commission (LKR)", summary.commissionCents / 100],
-    ["Expenses (LKR)", summary.expensesCents / 100],
-    ["Estimated profit (sales - sold ticket cost - expenses, LKR)", summary.estimatedProfitCents / 100],
-    ["Customers currently owe (LKR)", summary.customerDebtCents / 100],
-    ["We currently owe suppliers (LKR)", summary.supplierDebtCents / 100],
-  ];
-  return rows
-    .map(([label, value]) => `${csvCell(label)},${csvCell(value)}`)
-    .join("\r\n");
+export function getMonthlyReport(data: AppData, year: number, month: number): MonthlyReport {
+  if (!Number.isInteger(year) || year < 2000 || year > 9999) {
+    throw new Error("Report year is invalid.");
+  }
+  if (!Number.isInteger(month) || month < 1 || month > 12) {
+    throw new Error("Report month is invalid.");
+  }
+
+  const monthText = String(month).padStart(2, "0");
+  const from = `${year}-${monthText}-01`;
+  const to = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const ticketsPurchasedByAgent: Record<SupplierId, number> = { NLB: 0, DLB: 0 };
+  const ticketsSoldByAgent: Record<SupplierId, number> = { NLB: 0, DLB: 0 };
+  const paidToAgentsByAgentCents: Record<SupplierId, number> = { NLB: 0, DLB: 0 };
+  let grossSalesCents = 0;
+  let cashCollectedCents = 0;
+  let creditGivenCents = 0;
+  let commissionEarnedCents = 0;
+  let sellerCommissionCents = 0;
+
+  for (const transaction of data.supplierTransactions) {
+    if (transaction.date < from || transaction.date > to) continue;
+    if (transaction.kind === "tickets") {
+      ticketsPurchasedByAgent[transaction.agentId] += transaction.quantity;
+    } else if (transaction.kind === "payment") {
+      paidToAgentsByAgentCents[transaction.agentId] += transaction.amountPaidCents;
+    }
+  }
+
+  for (const transaction of data.sellerTransactions) {
+    if (transaction.date < from || transaction.date > to || transaction.kind === "opening") {
+      continue;
+    }
+    cashCollectedCents += transaction.cashReceivedCents;
+    if (transaction.kind !== "sale") continue;
+    const counts = countSoldBySupplier(transaction, data.supplierTransactions);
+    ticketsSoldByAgent.NLB += counts.NLB;
+    ticketsSoldByAgent.DLB += counts.DLB;
+    grossSalesCents += transaction.grossValueCents;
+    if (transaction.sellerId !== null) {
+      creditGivenCents += Math.max(
+        0,
+        transaction.netBillCents - transaction.cashReceivedCents,
+      );
+    }
+    commissionEarnedCents += transaction.commissionEarnedCents;
+    sellerCommissionCents += getSellerDiscountCents(transaction);
+  }
+
+  const outstandingReceivablesCents = data.sellers.reduce(
+    (total, seller) =>
+      total + Math.max(0, getSellerBalanceCents(seller.id, data.sellerTransactions, to)),
+    0,
+  );
+  const outstandingPayablesByAgentCents: Record<SupplierId, number> = {
+    NLB: Math.max(0, getSupplierBalanceCents("NLB", data.supplierTransactions, to)),
+    DLB: Math.max(0, getSupplierBalanceCents("DLB", data.supplierTransactions, to)),
+  };
+  const paidToAgentsCents =
+    paidToAgentsByAgentCents.NLB + paidToAgentsByAgentCents.DLB;
+  const outstandingPayablesCents =
+    outstandingPayablesByAgentCents.NLB + outstandingPayablesByAgentCents.DLB;
+
+  return {
+    year,
+    month,
+    from,
+    to,
+    ticketsPurchasedByAgent,
+    ticketsSoldByAgent,
+    ticketsPurchased:
+      ticketsPurchasedByAgent.NLB + ticketsPurchasedByAgent.DLB,
+    ticketsSold: ticketsSoldByAgent.NLB + ticketsSoldByAgent.DLB,
+    grossSalesCents,
+    cashCollectedCents,
+    creditGivenCents,
+    commissionEarnedCents,
+    sellerCommissionCents,
+    netProfitCents: commissionEarnedCents - sellerCommissionCents,
+    paidToAgentsByAgentCents,
+    paidToAgentsCents,
+    outstandingReceivablesCents,
+    outstandingPayablesByAgentCents,
+    outstandingPayablesCents,
+  };
 }
 
-function csvCell(value: string | number) {
-  const text = String(value);
-  return `"${text.replace(/"/g, '""')}"`;
+export function reportCsv(report: DailyReport | MonthlyReport): string {
+  const rows: Array<[string, string | number]> =
+    "date" in report
+      ? [
+          ["Date", report.date],
+          ["NLB tickets purchased", report.ticketsPurchasedByAgent.NLB],
+          ["DLB tickets purchased", report.ticketsPurchasedByAgent.DLB],
+          ["NLB tickets sold", report.ticketsSoldByAgent.NLB],
+          ["DLB tickets sold", report.ticketsSoldByAgent.DLB],
+          ["Gross sales (Rs.)", report.grossSalesCents / 100],
+          ["Cash collected (Rs.)", report.cashCollectedCents / 100],
+          ["Credit given (Rs.)", report.creditGivenCents / 100],
+          ["Commission earned (Rs.)", report.commissionEarnedCents / 100],
+          ["Seller commission (Rs.)", report.sellerCommissionCents / 100],
+          ["Net profit (Rs.)", report.netProfitCents / 100],
+          ["Paid to NLB (Rs.)", report.paidToAgentsByAgentCents.NLB / 100],
+          ["Paid to DLB (Rs.)", report.paidToAgentsByAgentCents.DLB / 100],
+        ]
+      : [
+          ["Month", `${report.year}-${String(report.month).padStart(2, "0")}`],
+          ["NLB tickets purchased", report.ticketsPurchasedByAgent.NLB],
+          ["DLB tickets purchased", report.ticketsPurchasedByAgent.DLB],
+          ["NLB tickets sold", report.ticketsSoldByAgent.NLB],
+          ["DLB tickets sold", report.ticketsSoldByAgent.DLB],
+          ["Gross sales (Rs.)", report.grossSalesCents / 100],
+          ["Cash collected (Rs.)", report.cashCollectedCents / 100],
+          ["Credit given (Rs.)", report.creditGivenCents / 100],
+          ["Commission earned (Rs.)", report.commissionEarnedCents / 100],
+          ["Seller commission (Rs.)", report.sellerCommissionCents / 100],
+          ["Net monthly profit (Rs.)", report.netProfitCents / 100],
+          ["Paid to NLB (Rs.)", report.paidToAgentsByAgentCents.NLB / 100],
+          ["Paid to DLB (Rs.)", report.paidToAgentsByAgentCents.DLB / 100],
+          ["Outstanding receivables (Rs.)", report.outstandingReceivablesCents / 100],
+          ["Outstanding NLB payable (Rs.)", report.outstandingPayablesByAgentCents.NLB / 100],
+          ["Outstanding DLB payable (Rs.)", report.outstandingPayablesByAgentCents.DLB / 100],
+        ];
+
+  return rows.map(([label, value]) => `${csvCell(label)},${csvCell(value)}`).join("\r\n");
+}
+
+function csvCell(value: string | number): string {
+  return `"${String(value).replace(/"/g, '""')}"`;
 }
 

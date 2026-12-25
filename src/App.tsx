@@ -1,339 +1,192 @@
-"use client";
-
 import {
-  ArrowDownLeft,
-  ArrowUpRight,
   Banknote,
-  BookOpen,
-  ChevronDown,
-  CircleHelp,
-  Clock3,
-  CreditCard,
-  FileSpreadsheet,
-  Landmark,
+  Download,
+  FileText,
   Languages,
-  LayoutDashboard,
-  Menu,
-  MessageCircle,
-  MessageSquareText,
   Plus,
   Printer,
-  Search,
-  Settings2,
-  ShoppingBag,
+  Settings,
   Ticket,
+  Trash2,
   Users,
-  Wallet,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import type { FormEvent, ReactNode } from "react";
 import {
-  allocatePaymentOldestFirst,
-  allocateStockOldestFirst,
-  customerBalanceCents,
-  dailyCashExpectedCents,
-  duplicateWinningTicket,
+  allocatePooledTickets,
+  DEFAULT_LENDING_PRICE_CENTS,
+  DEFAULT_PURCHASE_PRICE_CENTS,
+  createEmptyAppData,
+  correctUnusedBatchPrice,
   formatLkr,
-  inventorySummary,
-  lastDayStatus,
+  getAvailableTicketCount,
+  getPooledAvailableTicketCount,
+  getSellerBalanceCents,
+  getSellerLedger,
+  getSupplierBalanceCents,
+  isValidDateKey,
   localDateKey,
+  normalizeAppData,
   parseLkrToCents,
-  saleOutstandingCents,
-  supplierBalanceCents,
-  type BankDeposit,
-  type CashExpense,
-  type CustomerAccount,
-  type CustomerPayment,
-  type DayClose,
-  type DayStatusEvent,
-  type OpeningBalance,
-  type Purchase,
-  type Sale,
-  type SupplierOpeningBalance,
-  type SupplierPayment,
-  type TicketReturn,
-  type LotteryCode,
-  type WinningTicket,
+  type AppData,
+  type SellerTransaction,
+  type SupplierId,
+  type SupplierTransaction,
 } from "@/lib/ledger";
-import {
-  buildReportSummary,
-  reportCsv,
-  reportDateRange,
-  type ReportPeriod,
-} from "@/lib/reports";
+import { getDailyReport, getMonthlyReport, getSalesTrend, reportCsv, type SalesTrendDay } from "@/lib/reports";
+import { checkData, exportDataFile, importDataFile, type DataCheck } from "@/lib/dataTransfer";
 import { en } from "@/locales/en";
 import { si } from "@/locales/si";
 
 type Language = "en" | "si";
-type View = "today" | "sales" | "customers" | "purchases" | "winning" | "suppliers" | "cash" | "reports" | "settings";
-type Modal = "sale" | "purchase" | "return" | "payment" | "customer" | "winning" | "handover" | "supplierOpening" | "supplierPayment" | "deposit" | "expense" | null;
+type Page = "daily" | "sellers" | "agents" | "reports" | "settings";
 
-interface Settings {
-  prices: Record<LotteryCode, number>;
-  suppliers: string[];
-  bankAccounts: string[];
-  maxPrizeCents: number | null;
-  terms: Record<string, { costCents: number | null; cutoff: string; commissionCents: number | null }>;
-}
+const LANGUAGE_KEY = "lottery-agent-language-v2";
+const AGENTS: SupplierId[] = ["NLB", "DLB"];
+const TODAY = () => localDateKey(new Date());
+const makeId = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 
-interface AppData {
-  customers: CustomerAccount[];
-  purchases: Purchase[];
-  sales: Sale[];
-  returns: TicketReturn[];
-  payments: CustomerPayment[];
-  openingBalances: OpeningBalance[];
-  winningTickets: WinningTicket[];
-  supplierOpeningBalances: SupplierOpeningBalance[];
-  supplierPayments: SupplierPayment[];
-  bankDeposits: BankDeposit[];
-  expenses: CashExpense[];
-  dayCloses: DayClose[];
-  dayStatusEvents: DayStatusEvent[];
-  settings: Settings;
-}
-
-const LANGUAGE_KEY = "lottery-agent-language-v1";
-const LOTTERIES: LotteryCode[] = ["NLB", "DLB"];
-const EXPENSE_CATEGORIES = ["General expense", "Prize change paid", "Transport", "Other"];
-const EMPTY_DATA: AppData = {
-  customers: [],
-  purchases: [],
-  sales: [],
-  returns: [],
-  payments: [],
-  openingBalances: [],
-  winningTickets: [],
-  supplierOpeningBalances: [],
-  supplierPayments: [],
-  bankDeposits: [],
-  expenses: [],
-  dayCloses: [],
-  dayStatusEvents: [],
-  settings: {
-    prices: { NLB: 4000, DLB: 4000 },
-    suppliers: [],
-    bankAccounts: [],
-    maxPrizeCents: null,
-    terms: {},
-  },
-};
-
-function tx(language: Language, key: string, values: Record<string, string | number> = {}) {
-  const messages = language === "si" ? si : en;
-  const message = messages[key] ?? key;
-  return message.replace(/\{(\w+)\}/g, (placeholder, name: string) => String(values[name] ?? placeholder));
-}
-
-function label(key: string, language: Language) {
-  const messages = language === "si" ? si : en;
-  return messages[key] ?? key;
-}
-
-function todayString() {
-  return localDateKey(new Date());
-}
-
-function newId() {
-  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
-}
-
-function balanceFor(data: AppData, customerId: string) {
-  return customerBalanceCents(
-    customerId,
-    data.sales,
-    data.payments,
-    data.openingBalances,
-    data.winningTickets,
+function text(language: Language, key: string, values: Record<string, string | number> = {}) {
+  const dictionary = language === "si" ? si : en;
+  return (dictionary[key] ?? key).replace(/\{(\w+)\}/g, (match, name: string) =>
+    String(values[name] ?? match),
   );
 }
 
-function supplierBalanceFor(data: AppData, supplierId: string) {
-  return supplierBalanceCents(
-    supplierId,
-    data.purchases,
-    data.returns,
-    data.supplierPayments,
-    data.bankDeposits,
-    data.supplierOpeningBalances,
-    data.winningTickets,
+function amountInput(form: FormData, key: string) {
+  return parseLkrToCents(String(form.get(key) ?? ""));
+}
+
+function moneyText(cents: number) {
+  return formatLkr(cents);
+}
+
+function Status({ cents, language }: { cents: number; language: Language }) {
+  const status = cents > 0 ? "due" : cents < 0 ? "advance" : "settled";
+  return (
+    <span className={`balance-status ${status}`}>
+      {cents > 0
+        ? `${text(language, "due")} · ${moneyText(cents)}`
+        : cents < 0
+          ? `${text(language, "advance")} · ${moneyText(Math.abs(cents))}`
+          : text(language, "settled")}
+    </span>
   );
 }
 
-function openingCashFor(data: AppData, date: string) {
-  const previousClose = [...data.dayCloses]
-    .filter((close) => close.date < date && lastDayStatus(data.dayStatusEvents, close.date) === "closed")
-    .sort(
-      (left, right) =>
-        right.date.localeCompare(left.date) || right.createdAt.localeCompare(left.createdAt),
-    )[0];
-  return previousClose?.countedCashCents ?? null;
-}
-
-interface SupplierLedgerRow {
-  id: string;
-  date: string;
-  description: string;
-  changeCents: number;
-}
-
-function supplierLedgerRows(data: AppData, supplierId: string): SupplierLedgerRow[] {
-  const rows: SupplierLedgerRow[] = [
-    ...data.supplierOpeningBalances
-      .filter((entry) => entry.supplierId === supplierId)
-      .map((entry) => ({
-        id: entry.id,
-        date: entry.createdAt,
-        description: "Opening balance",
-        changeCents: entry.amountCents,
-      })),
-    ...data.purchases
-      .filter((purchase) => purchase.supplier === supplierId)
-      .map((purchase) => ({
-        id: purchase.id,
-        date: purchase.createdAt,
-        description: `${purchase.lottery} delivery · ${purchase.quantity} tickets`,
-        changeCents: purchase.quantity * (purchase.unitCostCents ?? 0),
-      })),
-    ...data.returns.flatMap((ticketReturn) => {
-      const purchase = data.purchases.find(
-        (item) => item.id === ticketReturn.purchaseId && item.supplier === supplierId,
-      );
-      return purchase
-        ? [{
-            id: ticketReturn.id,
-            date: ticketReturn.createdAt,
-            description: `${purchase.lottery} return · ${ticketReturn.quantity} tickets`,
-            changeCents: -ticketReturn.quantity * (purchase.unitCostCents ?? 0),
-          }]
-        : [];
-    }),
-    ...data.supplierPayments
-      .filter((payment) => payment.supplierId === supplierId)
-      .map((payment) => ({
-        id: payment.id,
-        date: payment.createdAt,
-        description: payment.note || "Cash paid",
-        changeCents: -payment.amountCents,
-      })),
-    ...data.bankDeposits
-      .filter((deposit) => deposit.supplierId === supplierId)
-      .map((deposit) => ({
-        id: deposit.id,
-        date: deposit.createdAt,
-        description: `Bank deposit · ${deposit.bankAccount}`,
-        changeCents: -deposit.amountCents,
-      })),
-    ...data.winningTickets
-      .filter((ticket) => ticket.supplierId === supplierId && (ticket.status === "credited" || ticket.status === "reimbursed"))
-      .map((ticket) => ({
-        id: ticket.id,
-        date: ticket.handedOverAt ?? ticket.createdAt,
-        description: `Credited prize ticket · ${ticket.receiptReference ?? ticket.serial}`,
-        changeCents: -ticket.prizeCents,
-      })),
-  ];
-  return rows.sort((left, right) => left.date.localeCompare(right.date));
-}
-
-function winningStatusLabel(status: WinningTicket["status"]) {
-  return {
-    received: "Received · pending",
-    handed_to_supplier: "With supplier · pending credit",
-    handed_to_board: "With board · pending credit",
-    credited: "Credited",
-    reimbursed: "Reimbursed",
-    rejected: "Rejected",
-    referred_to_board: "Refer to board",
-  }[status];
-}
-
-function availableForPurchase(data: AppData, purchase: Purchase) {
-  const sold = data.sales.reduce(
-    (total, sale) =>
-      total +
-      sale.allocations
-        .filter((allocation) => allocation.purchaseId === purchase.id)
-        .reduce((sum, allocation) => sum + allocation.quantity, 0),
-    0,
+function Field({
+  label,
+  children,
+  hint,
+}: {
+  label: string;
+  children: ReactNode;
+  hint?: string;
+}) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      {children}
+      {hint && <small>{hint}</small>}
+    </label>
   );
-  const returned = data.returns
-    .filter((ticketReturn) => ticketReturn.purchaseId === purchase.id)
-    .reduce((total, ticketReturn) => total + ticketReturn.quantity, 0);
-  return purchase.quantity - sold - returned;
 }
 
-function buttonClass(kind: "primary" | "secondary" | "quiet" = "secondary") {
-  if (kind === "primary") return "button button-primary";
-  if (kind === "quiet") return "button button-quiet";
-  return "button button-secondary";
+function AmountField({
+  label,
+  name,
+  defaultValue,
+  required = true,
+  hint,
+  value,
+  onChange,
+  readOnly = false,
+}: {
+  label: string;
+  name: string;
+  defaultValue?: string;
+  required?: boolean;
+  hint?: string;
+  value?: string;
+  onChange?: (value: string) => void;
+  readOnly?: boolean;
+}) {
+  return (
+    <Field label={label} hint={hint}>
+      <span className="amount-input">
+        <b>Rs.</b>
+        <input
+          name={name}
+          type="text"
+          inputMode="decimal"
+          pattern="[0-9,]+([.][0-9]{1,2})?"
+          defaultValue={defaultValue}
+          value={value}
+          onChange={onChange ? (event) => onChange(event.target.value) : undefined}
+          placeholder="0.00"
+          required={required}
+          readOnly={readOnly}
+        />
+      </span>
+    </Field>
+  );
 }
 
-function moneyInput(formData: FormData, key: string) {
-  return parseLkrToCents(String(formData.get(key) ?? ""));
-}
-
-export default function Home() {
-  const [data, setData] = useState<AppData>(EMPTY_DATA);
+export default function App() {
+  const [data, setData] = useState<AppData>(() => createEmptyAppData());
   const [language, setLanguage] = useState<Language>("en");
-  const [view, setView] = useState<View>("today");
-  const [modal, setModal] = useState<Modal>(null);
-  const [selectedCustomer, setSelectedCustomer] = useState("");
-  const [selectedSupplier, setSelectedSupplier] = useState("");
-  const [selectedTicketId, setSelectedTicketId] = useState("");
-  const [search, setSearch] = useState("");
-  const [cashOpeningInput, setCashOpeningInput] = useState("");
-  const [reportPeriod, setReportPeriod] = useState<ReportPeriod>("daily");
-  const [reportEndDate, setReportEndDate] = useState(todayString());
+  const [page, setPage] = useState<Page>("daily");
   const [notice, setNotice] = useState("");
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [hydrated, setHydrated] = useState(false);
+  const [search, setSearch] = useState("");
+  const [activeSellerId, setActiveSellerId] = useState("");
+  const [activeAgent, setActiveAgent] = useState<SupplierId>("NLB");
+  const [showSellerForm, setShowSellerForm] = useState(false);
+  const [showOpeningForm, setShowOpeningForm] = useState(false);
+  const [editingId, setEditingId] = useState("");
+  const [entrySellerId, setEntrySellerId] = useState("");
+  const [entryMode, setEntryMode] = useState("sale");
+  const [entryQuantity, setEntryQuantity] = useState("1");
+  const [entryLendingPrice, setEntryLendingPrice] = useState("32.50");
+  const [entryCash, setEntryCash] = useState("0.00");
+  const [dailyDate, setDailyDate] = useState(TODAY());
+  const [monthlyValue, setMonthlyValue] = useState(TODAY().slice(0, 7));
+  const [reportDate, setReportDate] = useState(TODAY());
+  const [agentDate, setAgentDate] = useState(TODAY());
+  const [backupNotice, setBackupNotice] = useState("");
+  const [correctingBatchId, setCorrectingBatchId] = useState("");
+  const [correctionPrice, setCorrectionPrice] = useState("");
+  const [pendingImport, setPendingImport] = useState<AppData | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [verification, setVerification] = useState<{ check: DataCheck; matches: boolean } | null>(null);
+  const [transferNotice, setTransferNotice] = useState("");
+  const [chartMeasure, setChartMeasure] = useState<"tickets" | "sales">("tickets");
+  const skipImportedPersist = useRef(false);
   const skipFirstPersist = useRef(true);
 
   useEffect(() => {
-    let active = true;
     try {
-      const savedLanguage = localStorage.getItem(LANGUAGE_KEY) as Language | null;
-      if (savedLanguage === "en" || savedLanguage === "si") {
-        setLanguage(savedLanguage);
-      }
-    } catch {
-      setNotice("Language preference could not be read.");
+      const savedLanguage = localStorage.getItem(LANGUAGE_KEY);
+      if (savedLanguage === "en" || savedLanguage === "si") setLanguage(savedLanguage);
+    } catch (error) {
+      console.error("Could not read the saved language preference.", error);
     }
+
+    let active = true;
     window.lotteryDesk.loadState()
       .then((saved) => {
         if (!active || !saved) return;
-        const restored = JSON.parse(saved) as Partial<AppData>;
-        setData({
-          ...EMPTY_DATA,
-          ...restored,
-          customers: restored.customers ?? [],
-          purchases: restored.purchases ?? [],
-          sales: restored.sales ?? [],
-          returns: restored.returns ?? [],
-          payments: restored.payments ?? [],
-          openingBalances: restored.openingBalances ?? [],
-          winningTickets: restored.winningTickets ?? [],
-          supplierOpeningBalances: restored.supplierOpeningBalances ?? [],
-          supplierPayments: restored.supplierPayments ?? [],
-          bankDeposits: restored.bankDeposits ?? [],
-          expenses: restored.expenses ?? [],
-          dayCloses: restored.dayCloses ?? [],
-          dayStatusEvents: restored.dayStatusEvents ?? [],
-          settings: {
-            ...EMPTY_DATA.settings,
-            ...restored.settings,
-            prices: { ...EMPTY_DATA.settings.prices, ...restored.settings?.prices },
-            suppliers: restored.settings?.suppliers ?? [],
-            bankAccounts: restored.settings?.bankAccounts ?? [],
-            terms: { ...EMPTY_DATA.settings.terms, ...restored.settings?.terms },
-          },
-        });
+        const parsed: unknown = JSON.parse(saved);
+        const normalized = normalizeAppData(parsed);
+        setData(normalized.data);
+        if (normalized.migrated && parsed !== null) {
+          setNotice("previousDataFound");
+        }
       })
       .catch((error: unknown) => {
         console.error("Could not load the local database.", error);
-        if (active) setNotice("The local database could not be opened. Please restart the application.");
+        if (active) setNotice("loadError");
       })
       .finally(() => {
         if (active) setHydrated(true);
@@ -349,1434 +202,974 @@ export default function Home() {
       skipFirstPersist.current = false;
       return;
     }
+    if (skipImportedPersist.current) {
+      skipImportedPersist.current = false;
+      return;
+    }
     window.lotteryDesk.saveState(JSON.stringify(data)).catch((error: unknown) => {
-      console.error("Could not save to the local database.", error);
-      setNotice("The change could not be saved to the database.");
+      console.error("Could not save the local data.", error);
+      setNotice("saveError");
     });
   }, [data, hydrated]);
 
   useEffect(() => {
-    if (hydrated) localStorage.setItem(LANGUAGE_KEY, language);
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(LANGUAGE_KEY, language);
+    } catch (error) {
+      console.error("Could not save the language preference.", error);
+    }
   }, [language, hydrated]);
 
   useEffect(() => {
+    if (hydrated && !editingId) {
+      setEntryLendingPrice(formatInputCents(data.settings.defaultLendingPriceCents ?? DEFAULT_LENDING_PRICE_CENTS));
+    }
+  }, [data.settings.defaultLendingPriceCents, editingId, hydrated]);
+
+  useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(""), 4500);
+    const timer = window.setTimeout(() => setNotice(""), 6000);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
-  const activeDrawStock = useMemo(
+  useEffect(() => {
+    setVerification(null);
+  }, [data]);
+
+  const todayRows = useMemo(
     () =>
-      LOTTERIES.reduce(
-        (total, lottery) =>
-          total +
-          data.purchases
-            .filter((purchase) => purchase.lottery === lottery)
-            .map((purchase) => purchase.drawDate)
-            .filter((drawDate, index, dates) => dates.indexOf(drawDate) === index)
-            .filter((drawDate) => drawDate >= todayString())
-            .reduce(
-              (sum, drawDate) =>
-                sum +
-                inventorySummary(data.purchases, data.sales, data.returns, lottery, drawDate)
-                  .closing,
-              0,
-            ),
-        0,
-      ),
-    [data],
+      data.sellerTransactions
+        .filter((entry) => entry.date === dailyDate && entry.kind !== "opening")
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+    [data.sellerTransactions, dailyDate],
   );
+  const dailyReport = useMemo(() => getDailyReport(data, reportDate), [data, reportDate]);
+  const salesTrend = useMemo(() => getSalesTrend(data, reportDate), [data, reportDate]);
+  const dailySalesTrend = useMemo(() => getSalesTrend(data, dailyDate), [data, dailyDate]);
+  const [yearText, monthText] = monthlyValue.split("-").map(Number);
+  const monthlyReport = useMemo(
+    () => getMonthlyReport(data, yearText, monthText),
+    [data, yearText, monthText],
+  );
+  const filteredSellers = data.sellers.filter((seller) =>
+    `${seller.name} ${seller.phone}`.toLowerCase().includes(search.toLowerCase()),
+  );
+  const activeSeller = data.sellers.find((seller) => seller.id === activeSellerId);
+  const sellerRows = activeSeller ? getSellerLedger(activeSeller.id, data.sellerTransactions) : [];
+  const sellerBalance = activeSeller
+    ? getSellerBalanceCents(activeSeller.id, data.sellerTransactions)
+    : 0;
+  const isDirectCashSale = entrySellerId === "__cash__";
+  const entryQtyValue = Number(entryQuantity);
+  const lendingPriceValue = parseLkrToCents(entryLendingPrice);
+  const entryBillCents =
+    Number.isSafeInteger(entryQtyValue) &&
+    entryQtyValue > 0 &&
+    lendingPriceValue !== null && lendingPriceValue > 0
+      ? entryQtyValue * lendingPriceValue
+      : null;
+  const projectedSellerBalance =
+    entrySellerId && !isDirectCashSale && entryBillCents !== null
+      ? getSellerBalanceCents(entrySellerId, data.sellerTransactions) +
+        entryBillCents -
+        (entryCash.trim() ? parseLkrToCents(entryCash) ?? 0 : 0)
+      : null;
+  let estimatedProfitCents: number | null = null;
+  let previewPurchaseCost: number | null = null;
+  let previewBatchId = "";
+  if (entryBillCents !== null && Number.isSafeInteger(entryBillCents)) {
+    try {
+      const allocation = allocatePooledTickets(entryQtyValue, data.supplierTransactions, data.sellerTransactions, dailyDate, editingId || undefined);
+      estimatedProfitCents = entryBillCents - allocation.purchaseCostCents;
+      previewPurchaseCost = allocation.purchaseCostCents;
+      previewBatchId = allocation.allocations[0]?.supplierTransactionId ?? "";
+    } catch {
+      // Stock may not yet be available for the selected date.
+    }
+  }
+  const selectedMonthlyReport = monthlyReport;
+  const correctingBatch = data.supplierTransactions.find((batch) => batch.id === correctingBatchId);
 
-  const totalCustomerDebt = data.customers.reduce(
-    (total, customer) => total + Math.max(0, balanceFor(data, customer.id)),
-    0,
-  );
-  const todaySales = data.sales
-    .filter((sale) => localDateKey(sale.createdAt) === todayString())
-    .reduce((total, sale) => total + sale.totalCents, 0);
-  const todayCash =
-    data.sales
-      .filter((sale) => localDateKey(sale.createdAt) === todayString())
-      .reduce((total, sale) => total + sale.paidCents, 0) +
-    data.payments
-      .filter((payment) => localDateKey(payment.createdAt) === todayString())
-      .reduce((total, payment) => total + payment.amountCents, 0);
-
-  const filteredCustomers = data.customers.filter((customer) =>
-    `${customer.name} ${customer.phone}`.toLowerCase().includes(search.toLowerCase()),
-  );
-  const reportRange = useMemo(
-    () => reportDateRange(reportPeriod, reportEndDate),
-    [reportPeriod, reportEndDate],
-  );
-  const reportSummary = useMemo(
-    () =>
-      buildReportSummary(
-        reportRange.from,
-        reportRange.to,
-        data.customers,
-        data.purchases,
-        data.sales,
-        data.returns,
-        data.payments,
-        data.openingBalances,
-        data.winningTickets,
-        data.supplierPayments,
-        data.bankDeposits,
-        data.supplierOpeningBalances,
-        data.expenses,
-      ),
-    [data, reportRange],
-  );
-
-  function navigate(nextView: View) {
-    setView(nextView);
-    setMobileMenuOpen(false);
+  function batchHasSales(id: string) {
+    return data.sellerTransactions.some((sale) => sale.allocations.some((item) => item.supplierTransactionId === id));
   }
 
-  function closeModal() {
-    setModal(null);
-    setSelectedCustomer("");
-    setSelectedTicketId("");
+  function openBatchCorrection(id: string, suggested = false) {
+    const batch = data.supplierTransactions.find((item) => item.id === id);
+    if (!batch || batchHasSales(id)) return;
+    const currentPrice = (batch.ticketPriceCents ?? 0) - batch.commissionPerTicketCents;
+    setCorrectionPrice(formatInputCents(suggested ? data.settings.defaultPurchasePriceCents ?? DEFAULT_PURCHASE_PRICE_CENTS : currentPrice));
+    setCorrectingBatchId(id);
   }
 
-  function rejectIfDayClosed(date = todayString()) {
-    if (lastDayStatus(data.dayStatusEvents, date) !== "closed") return false;
-    setNotice(`The business day ${date} is closed. Reopen it with an owner reason before recording more entries.`);
-    return true;
-  }
-
-  function saveSale(event: FormEvent<HTMLFormElement>) {
+  function saveBatchCorrection(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (rejectIfDayClosed()) return;
-    const form = new FormData(event.currentTarget);
-    const customerName = String(form.get("customerName") ?? "").trim();
-    const phone = String(form.get("phone") ?? "").trim();
-    const lottery = String(form.get("lottery")) as LotteryCode;
-    const drawDate = String(form.get("drawDate") ?? "");
-    const quantity = Number(form.get("quantity"));
-    const paymentMode = String(form.get("paymentMode"));
-    const partialPaid = moneyInput(form, "paidNow");
-
-    if (
-      !customerName ||
-      !LOTTERIES.includes(lottery) ||
-      !drawDate ||
-      !Number.isSafeInteger(quantity) ||
-      quantity < 1
-    ) {
-      setNotice("Enter a customer, draw date, and a whole-ticket quantity.");
-      return;
+    const price = parseLkrToCents(correctionPrice);
+    if (price === null) return setNotice("purchasePriceInvalid");
+    try {
+      const corrected = correctUnusedBatchPrice(data, correctingBatchId, price);
+      setData(corrected);
+      setCorrectingBatchId("");
+      setNotice("purchasePriceSaved");
+    } catch {
+      setNotice("purchasePriceInvalid");
     }
-    if (paymentMode === "partial" && (partialPaid === null || partialPaid < 0)) {
-      setNotice("Enter a valid partial payment in LKR.");
-      return;
-    }
-
-    const unitPrice = data.settings.prices[lottery];
-    const totalCents = unitPrice * quantity;
-    const paidCents =
-      paymentMode === "paid" ? totalCents : paymentMode === "partial" ? partialPaid ?? 0 : 0;
-    if (paidCents > totalCents) {
-      setNotice("Payment cannot be greater than the sale total. Record extra as a customer payment.");
-      return;
-    }
-
-    const stock = inventorySummary(data.purchases, data.sales, data.returns, lottery, drawDate)
-      .closing;
-    if (quantity > stock) {
-      setNotice(`Only ${stock} ${lottery} tickets are available for that draw.`);
-      return;
-    }
-
-    const existing = phone
-      ? data.customers.find((customer) => customer.phone === phone)
-      : data.customers.find(
-          (customer) => customer.name.trim().toLowerCase() === customerName.toLowerCase(),
-        );
-    const customerId = existing?.id ?? newId();
-    const allocations = allocateStockOldestFirst(
-      data.purchases,
-      data.sales,
-      data.returns,
-      lottery,
-      drawDate,
-      quantity,
-    );
-    const sale: Sale = {
-      id: newId(),
-      customerId,
-      lottery,
-      drawDate,
-      quantity,
-      totalCents,
-      paidCents,
-      commissionCents: (existing?.commissionPerTicketCents ?? 0) * quantity,
-      createdAt: new Date().toISOString(),
-      allocations,
-    };
-    const nextCustomers = existing
-      ? data.customers
-      : [
-          ...data.customers,
-          {
-            id: customerId,
-            name: customerName,
-            phone,
-            creditLimitCents: null,
-            commissionPerTicketCents: null,
-          },
-        ];
-    const nextData = { ...data, customers: nextCustomers, sales: [...data.sales, sale] };
-    const balanceAfter = balanceFor(nextData, customerId);
-    const customer = nextCustomers.find((item) => item.id === customerId);
-    if (
-      customer?.creditLimitCents !== null &&
-      customer?.creditLimitCents !== undefined &&
-      balanceAfter > customer.creditLimitCents
-    ) {
-      setNotice(`This sale would exceed ${customer.name}'s credit limit.`);
-      return;
-    }
-
-    setData(nextData);
-    setNotice(`Sale saved: ${quantity} ${lottery} ticket${quantity === 1 ? "" : "s"} · ${formatLkr(totalCents)}.`);
-    closeModal();
   }
 
-  function savePurchase(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (rejectIfDayClosed()) return;
-    const form = new FormData(event.currentTarget);
-    const supplier = String(form.get("supplier") ?? "").trim();
-    const lottery = String(form.get("lottery")) as LotteryCode;
-    const drawDate = String(form.get("drawDate") ?? "");
-    const quantity = Number(form.get("quantity"));
-    const unitCostCents = moneyInput(form, "unitCost");
-    const serialStart = String(form.get("serialStart") ?? "").trim();
-    const serialEnd = String(form.get("serialEnd") ?? "").trim();
-    if (
-      !supplier ||
-      !LOTTERIES.includes(lottery) ||
-      !drawDate ||
-      !Number.isSafeInteger(quantity) ||
-      quantity < 1
-    ) {
-      setNotice("Enter the supplier, lottery, draw date, and ticket quantity.");
-      return;
-    }
-    if (unitCostCents === null) {
-      setNotice("Enter the actual unit cost from the supplier; no cost is assumed.");
-      return;
-    }
-    if (serialStart && serialEnd && quantity === 1 && serialStart !== serialEnd) {
-      setNotice("For a single ticket, the start and end serials must match.");
-      return;
-    }
-
-    const purchase: Purchase = {
-      id: newId(),
-      supplier,
-      lottery,
-      drawDate,
-      quantity,
-      unitCostCents,
-      serialStart,
-      serialEnd,
-      createdAt: new Date().toISOString(),
-    };
-    setData({
-      ...data,
-      purchases: [...data.purchases, purchase],
-      settings: {
-        ...data.settings,
-        suppliers: data.settings.suppliers.includes(supplier)
-          ? data.settings.suppliers
-          : [...data.settings.suppliers, supplier],
-      },
-    });
-    setNotice(`Purchase recorded: ${quantity} ${lottery} tickets received.`);
-    closeModal();
+  function t(key: string, values?: Record<string, string | number>) {
+    return text(language, key, values);
   }
 
-  function saveReturn(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (rejectIfDayClosed()) return;
-    const form = new FormData(event.currentTarget);
-    const purchaseId = String(form.get("purchaseId") ?? "");
-    const quantity = Number(form.get("quantity"));
-    const serials = String(form.get("serials") ?? "").trim();
-    const receivedBy = String(form.get("receivedBy") ?? "").trim();
-    const purchase = data.purchases.find((item) => item.id === purchaseId);
-    if (!purchase || !Number.isSafeInteger(quantity) || quantity < 1 || !receivedBy) {
-      setNotice("Choose a purchase, return a whole-ticket quantity, and record who received it.");
-      return;
-    }
-    if (quantity > availableForPurchase(data, purchase)) {
-      setNotice(`Only ${availableForPurchase(data, purchase)} tickets from this delivery remain unaccounted for.`);
-      return;
-    }
-
-    const cutoff = data.settings.terms[`${purchase.supplier}::${purchase.lottery}`]?.cutoff;
-    if (cutoff && new Date().toTimeString().slice(0, 5) > cutoff) {
-      setNotice(`The configured return cutoff (${cutoff}) has passed. Confirm with the supplier before recording.`);
-      return;
-    }
-    if (
-      !cutoff &&
-      !window.confirm(
-        "No return cutoff is set for this supplier. Confirm they will accept the return before continuing.",
-      )
-    ) {
-      return;
-    }
-    const ticketReturn: TicketReturn = {
-      id: newId(),
-      purchaseId,
-      quantity,
-      serials,
-      receivedBy,
-      createdAt: new Date().toISOString(),
-    };
-    setData({ ...data, returns: [...data.returns, ticketReturn] });
-    setNotice(`Return recorded: ${quantity} tickets from ${purchase.supplier}.`);
-    closeModal();
+  function setSavedNotice() {
+    setNotice("entrySaved");
   }
 
-  function savePayment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (rejectIfDayClosed()) return;
-    const form = new FormData(event.currentTarget);
-    const customerId = String(form.get("customerId") ?? "");
-    const amountCents = moneyInput(form, "amount");
-    if (
-      !data.customers.some((customer) => customer.id === customerId) ||
-      amountCents === null ||
-      amountCents <= 0
-    ) {
-      setNotice("Choose a customer and enter a payment greater than LKR 0.");
-      return;
-    }
-    const allocation = allocatePaymentOldestFirst(customerId, amountCents, data.sales, data.payments);
-    const payment: CustomerPayment = {
-      id: newId(),
-      customerId,
-      amountCents,
-      allocations: allocation.allocations,
-      creditCents: allocation.creditCents,
-      createdAt: new Date().toISOString(),
-    };
-    setData({ ...data, payments: [...data.payments, payment] });
-    setNotice(
-      allocation.creditCents > 0
-        ? `Payment recorded. ${formatLkr(allocation.creditCents)} is held as customer credit.`
-        : "Payment recorded and applied to the oldest debt first.",
-    );
-    closeModal();
-  }
-
-  function saveCustomer(event: FormEvent<HTMLFormElement>) {
+  function saveSeller(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const name = String(form.get("name") ?? "").trim();
     const phone = String(form.get("phone") ?? "").trim();
-    const commissionRaw = String(form.get("commission") ?? "").trim();
-    const limitRaw = String(form.get("creditLimit") ?? "").trim();
-    const openingRaw = String(form.get("openingBalance") ?? "").trim();
-    const direction = String(form.get("openingDirection"));
-    const creditLimitCents = limitRaw ? parseLkrToCents(limitRaw) : null;
-    const commissionPerTicketCents = commissionRaw ? parseLkrToCents(commissionRaw) : null;
-    const openingAmount = openingRaw ? parseLkrToCents(openingRaw) : 0;
-    if (
-      !name ||
-      (limitRaw && creditLimitCents === null) ||
-      (openingRaw && openingAmount === null) ||
-      (commissionRaw && commissionPerTicketCents === null)
-    ) {
-      setNotice("Enter a customer name and valid LKR amounts.");
-      return;
-    }
-    const customer: CustomerAccount = {
-      id: newId(),
-      name,
-      phone,
-      creditLimitCents,
-      commissionPerTicketCents,
-    };
-    const openingBalance: OpeningBalance | null =
-      openingAmount && openingAmount > 0
-        ? {
-            id: newId(),
-            customerId: customer.id,
-            amountCents: direction === "credit" ? -openingAmount : openingAmount,
-            createdAt: new Date().toISOString(),
-          }
-        : null;
-    setData({
-      ...data,
-      customers: [...data.customers, customer],
-      openingBalances: openingBalance
-        ? [...data.openingBalances, openingBalance]
-        : data.openingBalances,
-    });
-    setNotice(`Customer added: ${name}.`);
-    closeModal();
+    const commissionInput = String(form.get("commission") ?? "").trim();
+    const commission = commissionInput ? parseLkrToCents(commissionInput) : null;
+    if (!name) return setNotice("nameRequired");
+    if (commissionInput && (commission === null || commission < 0)) return setNotice("commissionInvalid");
+
+    setData((current) => ({
+      ...current,
+      sellers: [
+        ...current.sellers,
+        {
+          id: makeId(),
+          name,
+          phone,
+          defaultCommissionCents: commission,
+          createdAt: new Date().toISOString(),
+        },
+      ],
+    }));
+    setShowSellerForm(false);
+    setSavedNotice();
   }
 
-  function saveSettings(event: FormEvent<HTMLFormElement>) {
+  function saveSellerEntry(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const nextPrices = { ...data.settings.prices };
-    for (const lottery of LOTTERIES) {
-      const price = moneyInput(form, `price-${lottery}`);
-      if (price === null || price <= 0) {
-        setNotice(`Enter a valid selling price for ${lottery}.`);
-        return;
-      }
-      nextPrices[lottery] = price;
-    }
-    const supplierDraft = String(form.get("newSupplier") ?? "").trim();
-    const bankAccountDraft = String(form.get("newBankAccount") ?? "").trim();
-    const maxPrizeRaw = String(form.get("maxPrize") ?? "").trim();
-    const maxPrizeCents = maxPrizeRaw ? parseLkrToCents(maxPrizeRaw) : null;
-    const supplier = String(form.get("termSupplier") ?? "");
-    const termLottery = String(form.get("termLottery")) as LotteryCode;
-    const termCostRaw = String(form.get("termCost") ?? "").trim();
-    const commissionRaw = String(form.get("termCommission") ?? "").trim();
-    const unitCost = termCostRaw ? moneyInput(form, "termCost") : null;
-    const commission = commissionRaw ? moneyInput(form, "termCommission") : null;
-    const cutoff = String(form.get("termCutoff") ?? "");
-    if ((termCostRaw && unitCost === null) || (commissionRaw && commission === null)) {
-      setNotice("Supplier cost and commission must be valid LKR amounts.");
-      return;
-    }
-    if (maxPrizeRaw && (maxPrizeCents === null || maxPrizeCents <= 0)) {
-      setNotice("Enter a valid maximum accepted prize, or leave it blank until confirmed.");
-      return;
-    }
-    const suppliers =
-      supplierDraft && !data.settings.suppliers.includes(supplierDraft)
-        ? [...data.settings.suppliers, supplierDraft]
-        : data.settings.suppliers;
-    const bankAccounts =
-      bankAccountDraft && !data.settings.bankAccounts.includes(bankAccountDraft)
-        ? [...data.settings.bankAccounts, bankAccountDraft]
-        : data.settings.bankAccounts;
-    const terms = { ...data.settings.terms };
-    if (supplier && LOTTERIES.includes(termLottery)) {
-      const key = `${supplier}::${termLottery}`;
-      const currentTerms = terms[key];
-      terms[key] = {
-        costCents: unitCost ?? currentTerms?.costCents ?? null,
-        cutoff: cutoff || currentTerms?.cutoff || "",
-        commissionCents: commission ?? currentTerms?.commissionCents ?? null,
+    const date = String(form.get("date") ?? "");
+    const sellerId = String(form.get("sellerId") ?? "");
+    const mode = String(form.get("mode") ?? "sale");
+    const quantity = Number(form.get("quantity"));
+    const price = amountInput(form, "price");
+    const rawCash = String(form.get("cash") ?? "").trim();
+    const cash = rawCash ? parseLkrToCents(rawCash) : 0;
+    const note = String(form.get("note") ?? "").trim();
+    const seller = data.sellers.find((item) => item.id === sellerId);
+    const isCashSale = sellerId === "__cash__";
+    if (!isValidDateKey(date)) return setNotice("dateInvalid");
+    if (!seller && !isCashSale) return setNotice("sellerRequired");
+    if (cash === null) return setNotice("amountInvalid");
+
+    if (mode === "payment") {
+      const payment = amountInput(form, "cash");
+      if (payment === null || payment <= 0) return setNotice("paymentRequired");
+      if (!seller) return setNotice("sellerRequired");
+      const transaction: SellerTransaction = {
+        id: makeId(),
+        kind: "payment",
+        sellerId,
+        date,
+        agentId: null,
+        ticketPriceCents: null,
+        quantity: 0,
+        grossValueCents: 0,
+        netBillCents: 0,
+        sellerCommissionPerTicketCents: 0,
+        commissionEarnedCents: 0,
+        cashReceivedCents: payment,
+        allocations: [],
+        note,
+        createdAt: new Date().toISOString(),
       };
+      setData((current) => ({
+        ...current,
+        sellerTransactions: [...current.sellerTransactions, transaction],
+      }));
+      event.currentTarget.reset();
+      setEntryCash("0.00");
+      setEntryMode("sale");
+      setSavedNotice();
+      return;
     }
-    setData({
-      ...data,
-      settings: {
-        ...data.settings,
-        prices: nextPrices,
-        suppliers,
-        bankAccounts,
-        maxPrizeCents,
-        terms,
-      },
-    });
-    setNotice("Settings saved on this device.");
+
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+      return setNotice("quantityInvalid");
+    }
+    if (price === null || price <= 0) return setNotice("amountInvalid");
+    if (isCashSale && cash !== price * quantity) return setNotice("directCashOnly");
+
+    const existing = data.sellerTransactions.find((entry) => entry.id === editingId);
+    let allocations: SellerTransaction["allocations"] = [];
+    let commissionEarnedCents = 0;
+    let purchaseCostCents = 0;
+    let gross = 0;
+    try {
+      const result = allocatePooledTickets(
+        quantity,
+        data.supplierTransactions,
+        data.sellerTransactions,
+        date,
+        existing?.id,
+      );
+      allocations = result.allocations;
+      commissionEarnedCents = result.commissionEarnedCents;
+      purchaseCostCents = result.purchaseCostCents;
+      gross = result.faceValueCents;
+    } catch (error) {
+      if (error instanceof Error && error.message.includes("Not enough tickets")) {
+        setNotice("stockShortage");
+      } else {
+        console.error("Ticket allocation failed.", error);
+        setNotice("stockShortage");
+      }
+      return;
+    }
+
+    const netBill = price * quantity;
+    if (!Number.isSafeInteger(gross) || !Number.isSafeInteger(netBill)) {
+      return setNotice("amountInvalid");
+    }
+    const transaction: SellerTransaction = {
+      id: existing?.id ?? makeId(),
+      kind: "sale",
+      sellerId: isCashSale ? null : sellerId,
+      date,
+      agentId: null,
+      ticketPriceCents: null,
+      quantity,
+      grossValueCents: gross,
+      netBillCents: netBill,
+      sellerCommissionPerTicketCents: 0,
+      commissionEarnedCents,
+      lendingPriceCents: price,
+      purchaseCostCents,
+      sellerDiscountCents: gross - netBill,
+      cashReceivedCents: isCashSale ? netBill : cash,
+      allocations,
+      note,
+      createdAt: existing?.createdAt ?? new Date().toISOString(),
+    };
+    if (cash < 0 || !Number.isSafeInteger(cash)) return setNotice("amountInvalid");
+    setData((current) => ({
+      ...current,
+      sellerTransactions: existing
+        ? current.sellerTransactions.map((entry) => entry.id === existing.id ? transaction : entry)
+        : [...current.sellerTransactions, transaction],
+    }));
+    event.currentTarget.reset();
+    setEntrySellerId("");
+    setEntryMode("sale");
+    setEntryQuantity("1");
+    setEntryLendingPrice(formatInputCents(data.settings.defaultLendingPriceCents ?? DEFAULT_LENDING_PRICE_CENTS));
+    setEntryCash("0.00");
+    setEditingId("");
+    setSavedNotice();
   }
 
-  async function backupDatabase() {
+  function saveSellerOpening(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!activeSeller) return;
+    const form = new FormData(event.currentTarget);
+    const date = String(form.get("date") ?? "");
+    const amount = amountInput(form, "amount");
+    const balanceType = String(form.get("balanceType"));
+    if (!isValidDateKey(date)) return setNotice("dateInvalid");
+    if (amount === null || amount <= 0) return setNotice("amountInvalid");
+    const opening: SellerTransaction = {
+      id: makeId(),
+      kind: "opening",
+      sellerId: activeSeller.id,
+      date,
+      agentId: null,
+      ticketPriceCents: null,
+      quantity: 0,
+      grossValueCents: 0,
+      netBillCents: balanceType === "due" ? amount : 0,
+      sellerCommissionPerTicketCents: 0,
+      commissionEarnedCents: 0,
+      cashReceivedCents: balanceType === "advance" ? amount : 0,
+      allocations: [],
+      note: String(form.get("note") ?? "").trim(),
+      createdAt: new Date().toISOString(),
+    };
+    setData((current) => ({
+      ...current,
+      sellerTransactions: [...current.sellerTransactions, opening],
+    }));
+    setShowOpeningForm(false);
+    setSavedNotice();
+  }
+
+  function saveAgentTickets(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const date = String(form.get("date") ?? "");
+    const price = amountInput(form, "price");
+    const quantity = Number(form.get("quantity"));
+    const purchasePrice = amountInput(form, "purchasePrice");
+    if (!isValidDateKey(date)) return setNotice("dateInvalid");
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) return setNotice("quantityInvalid");
+    if (price === null || price <= 0 || purchasePrice === null || purchasePrice <= 0 || purchasePrice > price) {
+      return setNotice("purchasePriceInvalid");
+    }
+    const commission = price - purchasePrice;
+    const gross = price * quantity;
+    const netPayable = (price - commission) * quantity;
+    if (!Number.isSafeInteger(gross) || !Number.isSafeInteger(netPayable)) return setNotice("amountInvalid");
+    const entry: SupplierTransaction = {
+      id: makeId(),
+      kind: "tickets",
+      agentId: activeAgent,
+      date,
+      ticketPriceCents: price,
+      quantity,
+      commissionPerTicketCents: commission,
+      grossValueCents: gross,
+      netPayableCents: netPayable,
+      amountPaidCents: 0,
+      note: String(form.get("note") ?? "").trim(),
+      createdAt: new Date().toISOString(),
+    };
+    setData((current) => ({
+      ...current,
+      supplierTransactions: [...current.supplierTransactions, entry],
+    }));
+    event.currentTarget.reset();
+    setSavedNotice();
+  }
+
+  function saveAgentPayment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const date = String(form.get("date") ?? "");
+    const amount = amountInput(form, "amount");
+    if (!isValidDateKey(date)) return setNotice("dateInvalid");
+    if (amount === null || amount <= 0) return setNotice("amountInvalid");
+    const entry: SupplierTransaction = {
+      id: makeId(),
+      kind: "payment",
+      agentId: activeAgent,
+      date,
+      ticketPriceCents: null,
+      quantity: 0,
+      commissionPerTicketCents: 0,
+      grossValueCents: 0,
+      netPayableCents: 0,
+      amountPaidCents: amount,
+      note: String(form.get("note") ?? "").trim(),
+      createdAt: new Date().toISOString(),
+    };
+    setData((current) => ({
+      ...current,
+      supplierTransactions: [...current.supplierTransactions, entry],
+    }));
+    event.currentTarget.reset();
+    setSavedNotice();
+  }
+
+  function saveAgentOpening(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const date = String(form.get("date") ?? "");
+    const amount = amountInput(form, "amount");
+    if (!isValidDateKey(date)) return setNotice("dateInvalid");
+    if (amount === null || amount <= 0) return setNotice("amountInvalid");
+    const entry: SupplierTransaction = {
+      id: makeId(),
+      kind: "opening",
+      agentId: activeAgent,
+      date,
+      ticketPriceCents: null,
+      quantity: 0,
+      commissionPerTicketCents: 0,
+      grossValueCents: 0,
+      netPayableCents: amount,
+      amountPaidCents: 0,
+      note: String(form.get("note") ?? "").trim(),
+      createdAt: new Date().toISOString(),
+    };
+    setData((current) => ({
+      ...current,
+      supplierTransactions: [...current.supplierTransactions, entry],
+    }));
+    setShowOpeningForm(false);
+    setSavedNotice();
+  }
+
+  function deleteSellerEntry(id: string) {
+    if (!window.confirm(t("confirmDelete"))) return;
+    setData((current) => ({
+      ...current,
+      sellerTransactions: current.sellerTransactions.filter((entry) => entry.id !== id),
+    }));
+    setNotice("entryDeleted");
+  }
+
+  function editSale(entry: SellerTransaction) {
+    if (entry.kind !== "sale") return;
+    setEditingId(entry.id);
+    setPage("daily");
+    setDailyDate(entry.date);
+    setEntrySellerId(entry.sellerId ?? "__cash__");
+    setEntryMode("sale");
+    setEntryQuantity(String(entry.quantity));
+    setEntryLendingPrice(formatInputCents(entry.lendingPriceCents ?? Math.round(entry.netBillCents / entry.quantity)));
+    setEntryCash(formatInputCents(entry.cashReceivedCents));
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function exportReport(report: ReturnType<typeof getDailyReport> | ReturnType<typeof getMonthlyReport>) {
+    const blob = new Blob([reportCsv(report)], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "lottery-report.csv";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function downloadArchive() {
+    if (data.legacyArchive === null) return;
+    const blob = new Blob([JSON.stringify(data.legacyArchive, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "lottery-agent-previous-records.json";
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setNotice("archiveDownloaded");
+  }
+
+  async function createBackup() {
     try {
       const backupPath = await window.lotteryDesk.createBackup();
-      if (backupPath) setNotice(`Backup saved: ${backupPath}`);
+      setBackupNotice(backupPath ? `${t("backupDatabase")}: ${backupPath}` : t("backupError"));
     } catch (error) {
-      console.error("Could not create a local database backup.", error);
-      setNotice("Backup could not be created. Please try again.");
+      console.error("Could not create database backup.", error);
+      setBackupNotice(t("backupError"));
     }
   }
 
-  function downloadReport() {
-    const blob = new Blob([`\uFEFF${reportCsv(reportSummary)}`], {
-      type: "text/csv;charset=utf-8",
-    });
-    const address = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = address;
-    link.download = `lottery-report-${reportRange.from}-to-${reportRange.to}.csv`;
-    link.click();
-    URL.revokeObjectURL(address);
-    setNotice("Excel-compatible report downloaded as CSV.");
-  }
-
-  async function sendCustomerReminder(customer: CustomerAccount, method: "whatsapp" | "sms") {
-    const balance = balanceFor(data, customer.id);
-    if (balance <= 0) {
-      setNotice("This customer has no outstanding balance to remind them about.");
-      return;
-    }
-    let phone = customer.phone.replace(/\D/g, "");
-    if (phone.startsWith("0")) phone = `94${phone.slice(1)}`;
-    if (!/^\d{8,15}$/.test(phone)) {
-      setNotice("Add a valid phone number, including its country code, to send a reminder.");
-      return;
-    }
-    const amount = formatLkr(balance);
-    const message = language === "si"
-      ? `ආයුබෝවන් ${customer.name}, ඔබගේ ලොතරැයි ටිකට්පත් හිඟ මුදල ${amount}කි. ස්තුතියි.`
-      : `Hello ${customer.name}, this is a friendly reminder that your lottery ticket balance is ${amount}. Thank you.`;
-    const url = method === "whatsapp"
-      ? `https://wa.me/${phone}?text=${encodeURIComponent(message)}`
-      : `sms:+${phone}?body=${encodeURIComponent(message)}`;
+  async function verifySavedRecords() {
     try {
-      await window.lotteryDesk.openExternal(url);
-    } catch (error) {
-      console.error("Could not open the reminder link.", error);
-      setNotice("Could not open the WhatsApp or SMS app on this computer.");
+      const saved = await window.lotteryDesk.loadState();
+      if (!saved) {
+        setVerification({ check: checkData(createEmptyAppData()), matches: false });
+        setTransferNotice("noSavedRecords");
+        return;
+      }
+      const normalized = normalizeAppData(JSON.parse(saved));
+      if (normalized.migrated) throw new Error("Saved data needs migration.");
+      const current = normalizeAppData(data).data;
+      setVerification({ check: checkData(normalized.data), matches: JSON.stringify(normalized.data) === JSON.stringify(current) });
+      setTransferNotice("");
+    } catch {
+      setVerification(null);
+      setTransferNotice("verificationFailed");
     }
   }
 
-  function saveWinningTicket(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (rejectIfDayClosed()) return;
-    if (data.settings.maxPrizeCents === null) {
-      setNotice("Set the maximum prize you accept in Settings before recording a winning ticket.");
-      return;
+  async function exportPortableData() {
+    try {
+      const file = await window.lotteryDesk.exportData(exportDataFile(data));
+      if (file) setTransferNotice("dataExported");
+    } catch {
+      setTransferNotice("exportFailed");
     }
-    const form = new FormData(event.currentTarget);
-    const lottery = String(form.get("lottery")) as LotteryCode;
-    const drawNumber = String(form.get("drawNumber") ?? "").trim();
-    const serial = String(form.get("serial") ?? "").trim();
-    const customerId = String(form.get("customerId") ?? "");
-    const prizeCents = moneyInput(form, "prize");
-    if (
-      !LOTTERIES.includes(lottery) ||
-      !drawNumber ||
-      !serial ||
-      !data.customers.some((customer) => customer.id === customerId) ||
-      prizeCents === null ||
-      prizeCents <= 0
-    ) {
-      setNotice("Enter the lottery, draw number, serial, customer, and a valid prize amount.");
-      return;
-    }
-    if (duplicateWinningTicket(data.winningTickets, lottery, drawNumber, serial)) {
-      setNotice("That lottery, draw number, and serial are already recorded.");
-      return;
-    }
-    const referred = prizeCents > data.settings.maxPrizeCents;
-    const ticket: WinningTicket = {
-      id: newId(),
-      lottery,
-      drawNumber,
-      serial,
-      customerId,
-      prizeCents,
-      status: referred ? "referred_to_board" : "received",
-      supplierId: null,
-      createdAt: new Date().toISOString(),
-      handedOverAt: null,
-      receivedBy: null,
-      receiptReference: null,
-    };
-    setData({ ...data, winningTickets: [...data.winningTickets, ticket] });
-    setNotice(
-      referred
-        ? `Prize exceeds your limit. Ticket recorded for board referral; it was not treated as money.`
-        : "Winning ticket recorded. Customer credit waits until the ticket is confirmed as credited.",
-    );
-    closeModal();
   }
 
-  function saveHandover(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (rejectIfDayClosed()) return;
-    const form = new FormData(event.currentTarget);
-    const ticketId = String(form.get("ticketId") ?? "");
-    const supplierId = String(form.get("supplierId") ?? "");
-    const receivedBy = String(form.get("receivedBy") ?? "").trim();
-    const receiptReference = String(form.get("receiptReference") ?? "").trim();
-    const ticket = data.winningTickets.find((item) => item.id === ticketId);
-    if (
-      !ticket ||
-      !data.settings.suppliers.includes(supplierId) ||
-      !receivedBy ||
-      ticket.status !== "received"
-    ) {
-      setNotice("Choose an eligible ticket, supplier, and the supplier representative who received it.");
-      return;
+  async function choosePortableData() {
+    try {
+      const contents = await window.lotteryDesk.openData();
+      if (contents !== null) {
+        setPendingImport(importDataFile(contents));
+        setTransferNotice("");
+      }
+    } catch {
+      setTransferNotice("importInvalid");
     }
-    const receipt = receiptReference || `H-${localDateKey(new Date())}-${ticket.serial}`;
-    setData({
-      ...data,
-      winningTickets: data.winningTickets.map((item) =>
-        item.id === ticket.id
-          ? {
-              ...item,
-              status: "handed_to_supplier",
-              supplierId,
-              handedOverAt: new Date().toISOString(),
-              receivedBy,
-              receiptReference: receipt,
-            }
-          : item,
-      ),
-    });
-    setNotice(`Handover recorded. Receipt ${receipt}; supplier credit is still pending.`);
-    closeModal();
   }
 
-  function markTicketHandedToBoard(ticketId: string) {
-    if (rejectIfDayClosed()) return;
-    setData({
-      ...data,
-      winningTickets: data.winningTickets.map((ticket) =>
-        ticket.id === ticketId && ticket.status === "referred_to_board"
-          ? { ...ticket, status: "handed_to_board", handedOverAt: new Date().toISOString() }
-          : ticket,
-      ),
-    });
-    setNotice("Board handover recorded. Wait for confirmation before applying the prize.");
+  async function confirmPortableImport() {
+    if (!pendingImport || importing) return;
+    setImporting(true);
+    try {
+      await window.lotteryDesk.saveState(JSON.stringify(data));
+      await window.lotteryDesk.importData(JSON.stringify(pendingImport));
+      skipImportedPersist.current = true;
+      setData(pendingImport);
+      setPendingImport(null);
+      setVerification(null);
+      setActiveSellerId("");
+      setEditingId("");
+      setTransferNotice("dataImported");
+    } catch {
+      setTransferNotice("importFailed");
+    } finally {
+      setImporting(false);
+    }
   }
 
-  function settleWinningTicket(ticketId: string, status: "credited" | "reimbursed") {
-    if (rejectIfDayClosed()) return;
-    const ticket = data.winningTickets.find((item) => item.id === ticketId);
-    if (!ticket || !["handed_to_supplier", "handed_to_board"].includes(ticket.status)) {
-      setNotice("Only a ticket already handed to a supplier or the board can be marked credited.");
-      return;
-    }
-    setData({
-      ...data,
-      winningTickets: data.winningTickets.map((item) =>
-        item.id === ticketId ? { ...item, status } : item,
-      ),
-    });
-    setNotice(
-      `${formatLkr(ticket.prizeCents)} ${status} for ${data.customers.find((customer) => customer.id === ticket.customerId)?.name ?? "the customer"}; supplier balance updates only if it was handed to a supplier.`,
-    );
-  }
-
-  function saveSupplierOpening(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const supplierId = String(form.get("supplierId") ?? "");
-    const amountCents = moneyInput(form, "amount");
-    const direction = String(form.get("direction"));
-    if (!data.settings.suppliers.includes(supplierId) || amountCents === null || amountCents < 0) {
-      setNotice("Choose a supplier and enter a valid opening balance.");
-      return;
-    }
-    const entry: SupplierOpeningBalance = {
-      id: newId(),
-      supplierId,
-      amountCents: direction === "they_owe" ? -amountCents : amountCents,
-      createdAt: new Date().toISOString(),
-    };
-    setData({ ...data, supplierOpeningBalances: [...data.supplierOpeningBalances, entry] });
-    setNotice(`Opening balance recorded for ${supplierId}.`);
-    closeModal();
-  }
-
-  function saveSupplierPayment(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (rejectIfDayClosed()) return;
-    const form = new FormData(event.currentTarget);
-    const supplierId = String(form.get("supplierId") ?? "");
-    const amountCents = moneyInput(form, "amount");
-    const note = String(form.get("note") ?? "").trim();
-    if (!data.settings.suppliers.includes(supplierId) || amountCents === null || amountCents <= 0) {
-      setNotice("Choose a supplier and enter a cash payment greater than LKR 0.");
-      return;
-    }
-    const payment: SupplierPayment = {
-      id: newId(),
-      supplierId,
-      amountCents,
-      method: "cash",
-      note,
-      createdAt: new Date().toISOString(),
-    };
-    setData({ ...data, supplierPayments: [...data.supplierPayments, payment] });
-    setNotice(`Cash payment of ${formatLkr(amountCents)} recorded for ${supplierId}.`);
-    closeModal();
-  }
-
-  function saveDeposit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (rejectIfDayClosed()) return;
-    const form = new FormData(event.currentTarget);
-    const bankAccount = String(form.get("bankAccount") ?? "");
-    const supplierValue = String(form.get("supplierId") ?? "");
-    const amountCents = moneyInput(form, "amount");
-    const slipReference = String(form.get("slipReference") ?? "").trim();
-    if (
-      !data.settings.bankAccounts.includes(bankAccount) ||
-      amountCents === null ||
-      amountCents <= 0 ||
-      (supplierValue && !data.settings.suppliers.includes(supplierValue))
-    ) {
-      setNotice("Choose a configured bank account and enter a deposit amount greater than LKR 0.");
-      return;
-    }
-    const deposit: BankDeposit = {
-      id: newId(),
-      bankAccount,
-      amountCents,
-      supplierId: supplierValue || null,
-      slipReference,
-      createdAt: new Date().toISOString(),
-    };
-    setData({ ...data, bankDeposits: [...data.bankDeposits, deposit] });
-    setNotice(
-      supplierValue
-        ? `Deposit recorded once as cash out and as a ${supplierValue} supplier payment.`
-        : "Bank deposit recorded once as cash out.",
-    );
-    closeModal();
-  }
-
-  function saveExpense(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (rejectIfDayClosed()) return;
-    const form = new FormData(event.currentTarget);
-    const amountCents = moneyInput(form, "amount");
-    const category = String(form.get("category") ?? "");
-    if (amountCents === null || amountCents <= 0 || !EXPENSE_CATEGORIES.includes(category)) {
-      setNotice("Choose an expense category and enter an amount greater than LKR 0.");
-      return;
-    }
-    const expense: CashExpense = {
-      id: newId(),
-      amountCents,
-      category,
-      createdAt: new Date().toISOString(),
-    };
-    setData({ ...data, expenses: [...data.expenses, expense] });
-    setNotice(`Cash expense recorded: ${formatLkr(amountCents)}.`);
-    closeModal();
-  }
-
-  function closeBusinessDay(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const date = todayString();
-    if (rejectIfDayClosed(date)) return;
-    const form = new FormData(event.currentTarget);
-    const openingCashCents = moneyInput(form, "openingCash");
-    const countedCashCents = moneyInput(form, "countedCash");
-    const varianceNote = String(form.get("varianceNote") ?? "").trim();
-    if (openingCashCents === null || countedCashCents === null || openingCashCents < 0 || countedCashCents < 0) {
-      setNotice("Enter a valid opening cash amount and physical cash count.");
-      return;
-    }
-    const expectedCashCents = dailyCashExpectedCents(
-      date,
-      openingCashCents,
-      data.sales,
-      data.payments,
-      data.supplierPayments,
-      data.bankDeposits,
-      data.expenses,
-    );
-    if (expectedCashCents !== countedCashCents && !varianceNote) {
-      setNotice("Add a note explaining the cash shortage or excess before closing.");
-      return;
-    }
-    const now = new Date().toISOString();
-    const close: DayClose = {
-      id: newId(),
-      date,
-      openingCashCents,
-      expectedCashCents,
-      countedCashCents,
-      varianceNote,
-      createdAt: now,
-    };
-    const statusEvent: DayStatusEvent = {
-      id: newId(),
-      date,
-      status: "closed",
-      reason: varianceNote || "Day closed by owner.",
-      createdAt: now,
-    };
-    setData({
-      ...data,
-      dayCloses: [...data.dayCloses, close],
-      dayStatusEvents: [...data.dayStatusEvents, statusEvent],
-    });
-    setNotice(
-      expectedCashCents === countedCashCents
-        ? `Day closed. Cash matches at ${formatLkr(countedCashCents)}.`
-        : `Day closed with a ${formatLkr(countedCashCents - expectedCashCents)} variance.`,
-    );
-  }
-
-  function reopenBusinessDay() {
-    const date = todayString();
-    if (lastDayStatus(data.dayStatusEvents, date) !== "closed") return;
-    const reason = window.prompt("Why is this closed day being reopened? This will be recorded.");
-    if (!reason?.trim()) {
-      setNotice("A reason is required to reopen the day.");
-      return;
-    }
-    const event: DayStatusEvent = {
-      id: newId(),
-      date,
-      status: "reopened",
-      reason: `Owner reopened: ${reason.trim()}`,
-      createdAt: new Date().toISOString(),
-    };
-    setData({ ...data, dayStatusEvents: [...data.dayStatusEvents, event] });
-    setNotice("Day reopened. The owner action and reason were recorded.");
-  }
-
-  const pageTitle = {
-    today: label("today", language),
-    sales: label("sales", language),
-    customers: label("customers", language),
-    purchases: label("purchases", language),
-    winning: tx(language, "Winning tickets"),
-    suppliers: tx(language, "Supplier accounts"),
-    cash: tx(language, "Bank & day close"),
-    reports: tx(language, "Reports"),
-    settings: label("settings", language),
-  }[view];
-
-  const navItems: Array<{ id: View; title: string; icon: typeof LayoutDashboard }> = [
-    { id: "today", title: label("today", language), icon: LayoutDashboard },
-    { id: "sales", title: label("sales", language), icon: Ticket },
-    { id: "customers", title: label("customers", language), icon: Users },
-    { id: "purchases", title: label("purchases", language), icon: ShoppingBag },
-    { id: "winning", title: tx(language, "Winning tickets"), icon: Ticket },
-    { id: "suppliers", title: tx(language, "Supplier accounts"), icon: Landmark },
-    { id: "cash", title: tx(language, "Bank & cash"), icon: Wallet },
-    { id: "reports", title: tx(language, "Reports"), icon: FileSpreadsheet },
-    { id: "settings", title: label("settings", language), icon: Settings2 },
+  const nav: Array<{ id: Page; key: string; icon: typeof Ticket }> = [
+    { id: "daily", key: "dailyEntry", icon: Ticket },
+    { id: "sellers", key: "sellers", icon: Users },
+    { id: "agents", key: "upperAgents", icon: Banknote },
+    { id: "reports", key: "reports", icon: FileText },
+    { id: "settings", key: "settingsTitle", icon: Settings },
   ];
 
-  const modalTitle = {
-    sale: label("newSale", language),
-    purchase: label("addPurchase", language),
-    return: "Record a return",
-    payment: label("receivePayment", language),
-    customer: "Add customer",
-    winning: "Record a winning ticket",
-    handover: "Record supplier handover",
-    supplierOpening: "Set supplier opening balance",
-    supplierPayment: "Record cash payment",
-    deposit: "Record bank deposit",
-    expense: "Record cash expense",
-  };
+  function pageTitle() {
+    const item = nav.find((entry) => entry.id === page);
+    return item ? t(item.key) : t("dailyEntry");
+  }
+
+  const dailyTotals = getDailyReport(data, dailyDate);
 
   return (
-    <main className="app-shell" lang={language}>
-      <aside className={`sidebar ${mobileMenuOpen ? "sidebar-open" : ""}`}>
-        <div className="brand">
-          <div className="brand-mark"><Ticket size={21} strokeWidth={2.4} /></div>
-          <div><strong>TicketLedger</strong><span>{tx(language, "Lottery agent desk")}</span></div>
-          <button className="mobile-close icon-button" onClick={() => setMobileMenuOpen(false)} aria-label={tx(language, "Close menu")}><X size={19} /></button>
-        </div>
-        <div className="agency-picker">
-          <div className="agency-avatar">A</div>
-          <div><strong>{tx(language, "Lottery business")}</strong><span>{tx(language, "Saved on this computer")}</span></div>
-          <ChevronDown size={15} />
-        </div>
-        <div className="nav-label">{tx(language, "WORKSPACE")}</div>
-        <nav className="main-nav" aria-label={tx(language, "Main navigation")}>
-          {navItems.map(({ id, title, icon: Icon }) => (
-            <button key={id} onClick={() => navigate(id)} className={`nav-item ${view === id ? "nav-active" : ""}`}>
-              <Icon size={18} strokeWidth={1.8} /><span>{title}</span>
-              {id === "customers" && totalCustomerDebt > 0 && <span className="nav-dot" />}
+    <div className="app-shell" lang={language}>
+      <aside className="sidebar">
+        <div className="brand"><span className="brand-mark"><Ticket size={21} /></span><strong>{t("appName")}</strong></div>
+        <nav className="main-nav" aria-label={t("appName")}>
+          {nav.map(({ id, key, icon: Icon }) => (
+            <button key={id} className={`nav-item ${page === id ? "nav-active" : ""}`} onClick={() => setPage(id)}>
+              <Icon size={20} /><span>{t(key)}</span>
             </button>
           ))}
         </nav>
-        <div className="sidebar-bottom">
-          {(data.settings.suppliers.length === 0 || data.purchases.length === 0) && <div className="help-card">
-            <div className="help-icon"><CircleHelp size={17} /></div>
-            <strong>{tx(language, "Getting started")}</strong>
-            <span>{tx(language, "Add your suppliers and first ticket delivery to begin.")}</span>
-            <button onClick={() => navigate("settings")}>{tx(language, "Set up workspace")} <ArrowUpRight size={14} /></button>
-          </div>}
-          <div className="profile-row">
-            <div className="profile-avatar">O</div>
-            <div className="profile-copy"><strong>{tx(language, "Desktop app")}</strong><span>{tx(language, "Local computer")}</span></div>
-            <ChevronDown size={15} />
-          </div>
-        </div>
+        <div className="sidebar-foot">{t("changesSavedLocally")}</div>
       </aside>
-      {mobileMenuOpen && <button className="sidebar-backdrop" onClick={() => setMobileMenuOpen(false)} aria-label={tx(language, "Close menu")} />}
-
-      <section className="main-area">
-        <header className={`topbar ${view === "today" ? "today-topbar" : ""}`}>
-          <button className="mobile-menu icon-button" onClick={() => setMobileMenuOpen(true)} aria-label={tx(language, "Open menu")}><Menu size={21} /></button>
-          <div className="breadcrumb"><span>{tx(language, "Workspace")}</span><span className="crumb-slash">/</span><strong>{pageTitle}</strong></div>
-          <div className="topbar-actions">
-            <div className="language-control">
-              <Languages size={16} />
-              <select aria-label={tx(language, "Screen language")} value={language} onChange={(event) => setLanguage(event.target.value as Language)}>
-                <option value="en">English</option>
-                <option value="si">සිංහල</option>
-              </select>
-            </div>
-          </div>
+      <main className="main-area">
+        <header className="topbar">
+          <div className="top-title"><h1>{pageTitle()}</h1><span>{t("today")}: {TODAY()}</span></div>
+          <label className="language-control"><Languages size={18} /><select aria-label={t("language")} value={language} onChange={(event) => setLanguage(event.target.value as Language)}><option value="en">English</option><option value="si">සිංහල</option></select></label>
         </header>
 
         <div className="page-content">
-          {view === "today" && (
+          {data.legacyArchive !== null && (
+            <div className="notice archive-notice">
+              <span>{t("previousDataFound")}</span>
+              <button className="button button-secondary" onClick={downloadArchive}><Download size={17} />{t("downloadArchive")}</button>
+            </div>
+          )}
+          {page === "daily" && (
             <>
-              <div className="welcome-row today-heading">
-                <div>
-                  <h1>{label("today", language)}</h1>
-                  <p className="today-date">{new Date().toLocaleDateString(language === "si" ? "si-LK" : "en-LK", { weekday: "long", day: "numeric", month: "long", year: "numeric" })}</p>
+              <section className="metrics">
+                <Metric title={t("ticketsRemaining")} value={getPooledAvailableTicketCount(data.supplierTransactions, data.sellerTransactions, dailyDate)} detail={`${t("ticketsSoldToday")}: ${dailyTotals.ticketsSold}`} />
+                <Metric title={t("cashCollectedToday")} value={moneyText(dailyTotals.cashCollectedCents)} />
+                <Metric title={t("creditGivenToday")} value={moneyText(dailyTotals.creditGivenCents)} />
+                <Metric title={t("todayProfit")} value={moneyText(dailyTotals.netProfitCents)} />
+              </section>
+              <section className="panel">
+                <PanelHeading title={editingId ? t("editEntry") : t("newEntry")} subtitle={t("cashSaleHelp")} />
+                <form key={editingId || "new-entry"} className="form-grid sale-form" onSubmit={saveSellerEntry}>
+                  <Field label={t("date")}><input type="date" name="date" required defaultValue={data.sellerTransactions.find((entry) => entry.id === editingId)?.date ?? dailyDate} onChange={(event) => { if (isValidDateKey(event.target.value)) setDailyDate(event.target.value); }} /></Field>
+                  <Field label={t("seller")}><select name="sellerId" value={entrySellerId} onChange={(event) => setEntrySellerId(event.target.value)}><option value="">{t("chooseSeller")}</option>{data.sellers.map((seller) => <option key={seller.id} value={seller.id}>{seller.name}</option>)}<option value="__cash__">{t("cashSale")}</option></select></Field>
+                  <Field label={t("transactionType")}><select name="mode" value={entryMode} onChange={(event) => setEntryMode(event.target.value)}><option value="sale">{t("ticketsAndPayment")}</option>{!editingId && <option value="payment">{t("paymentOnly")}</option>}</select></Field>
+                  {entryMode === "sale" && <>
+                    <AmountField label={t("lendingPrice")} name="price" value={entryLendingPrice} onChange={setEntryLendingPrice} />
+                    <Field label={t("quantity")}><input type="number" name="quantity" min="1" step="1" required value={entryQuantity} onChange={(event) => setEntryQuantity(event.target.value)} /></Field>
+                  </>}
+                  <AmountField label={t("cashPaid")} name="cash" required={entryMode === "payment"} value={entryMode === "sale" && isDirectCashSale && entryBillCents !== null ? formatInputCents(entryBillCents) : entryCash} onChange={setEntryCash} readOnly={entryMode === "sale" && isDirectCashSale} />
+                  <Field label={t("noteOptional")}><input name="note" defaultValue={data.sellerTransactions.find((entry) => entry.id === editingId)?.note ?? ""} /></Field>
+                  {entryMode === "sale" && <div className="calc-preview"><span>{t("netBill")}: <strong>{entryBillCents === null ? "—" : moneyText(entryBillCents)}</strong></span><span>{t("allocatedCost")}: <strong>{previewPurchaseCost === null ? "—" : moneyText(previewPurchaseCost)}</strong></span><span>{t("estimatedProfit")}: <strong>{estimatedProfitCents === null ? "—" : moneyText(estimatedProfitCents)}</strong></span>{previewBatchId && !batchHasSales(previewBatchId) && <button className="text-button" type="button" onClick={() => openBatchCorrection(previewBatchId, true)}>{t("correctPurchasePrice")}</button>}{projectedSellerBalance !== null && <span>{t("runningBalance")}: <Status cents={projectedSellerBalance} language={language} /></span>}</div>}
+                  <div className="form-actions"><button className="button button-primary" type="submit">{editingId ? t("saveEntry") : t("addEntry")}</button>{editingId && <button className="button button-secondary" type="button" onClick={() => { setEditingId(""); setEntrySellerId(""); setEntryMode("sale"); setEntryQuantity("1"); setEntryCash("0.00"); }}>{t("cancel")}</button>}</div>
+                </form>
+              </section>
+              <section className="panel">
+                <PanelHeading title={t("todaysTransactions")} />
+                <TransactionsTable
+                  entries={todayRows}
+                  sellers={data.sellers}
+                  language={language}
+                  onEdit={editSale}
+                  onDelete={deleteSellerEntry}
+                  onSeller={(id) => { setActiveSellerId(id); setPage("sellers"); }}
+                />
+              </section>
+              <section className="panel">
+                <PanelHeading title={t("salesChart")} subtitle={t("dailySalesChartHelp")} />
+                <div className="chart-controls">
+                  <button className={`button ${chartMeasure === "tickets" ? "button-primary" : "button-secondary"}`} onClick={() => setChartMeasure("tickets")}>{t("ticketsLabel")}</button>
+                  <button className={`button ${chartMeasure === "sales" ? "button-primary" : "button-secondary"}`} onClick={() => setChartMeasure("sales")}>{t("salesValue")}</button>
                 </div>
-                <div className="primary-actions">
-                  <button className={buttonClass("primary")} onClick={() => setModal("sale")}><Plus size={18} /> {label("newSale", language)}</button>
-                  <button className={buttonClass("secondary")} onClick={() => setModal("purchase")}><Plus size={17} /> {label("addPurchase", language)}</button>
-                  <button className={buttonClass("secondary")} onClick={() => setModal("payment")}><Plus size={17} /> {label("receivePayment", language)}</button>
-                </div>
-              </div>
-
-              <div className="metric-grid today-metric-grid">
-                <MetricCard title={label("salesToday", language)} value={formatLkr(todaySales)} caption={tx(language, "Sales recorded: {count}", { count: data.sales.filter((sale) => localDateKey(sale.createdAt) === todayString()).length })} icon={ArrowUpRight} color="violet" />
-                <MetricCard title={label("cashIn", language)} value={formatLkr(todayCash)} caption={tx(language, "Sales paid + customer payments")} icon={Banknote} color="blue" />
-                <MetricCard title={label("customerDebt", language)} value={formatLkr(totalCustomerDebt)} caption={tx(language, "Customers with a balance: {count}", { count: data.customers.filter((customer) => balanceFor(data, customer.id) > 0).length })} icon={Users} color="amber" />
-                <MetricCard title={label("onHand", language)} value={String(activeDrawStock)} caption={tx(language, "Across recorded NLB and DLB draws")} icon={Ticket} color="green" />
-              </div>
-
-              <div className="content-grid today-content-grid">
-                <section className="panel sales-panel recent-sales-panel">
-                  <div className="panel-heading">
-                    <div><h2>{tx(language, "Recent sales")}</h2><p>{tx(language, "Your latest ticket activity")}</p></div>
-                    <button className="text-link" onClick={() => navigate("sales")}>{tx(language, "View all")} <ArrowUpRight size={14} /></button>
-                  </div>
-                  {data.sales.length === 0 ? (
-                    <EmptyState icon={Ticket} title={tx(language, "No sales recorded yet")} detail={tx(language, "Once you receive tickets, your sales will appear here.")} action={tx(language, "Record your first sale")} onAction={() => setModal("sale")} />
-                  ) : (
-                    <SalesTable data={data} sales={[...data.sales].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5)} language={language} compact />
-                  )}
-                </section>
-                <section className="panel glance-panel balances-panel">
-                  <div className="panel-heading"><div><h2>{tx(language, "Balances to collect")}</h2><p>{tx(language, "Balances that need your attention")}</p></div><BookOpen size={19} className="muted-icon" /></div>
-                  {data.customers.filter((customer) => balanceFor(data, customer.id) > 0).length === 0 ? (
-                    <div className="glance-empty"><div className="check-circle">✓</div><strong>{tx(language, "All clear for now")}</strong><span>{tx(language, "Customer balances will show here when credit is recorded.")}</span></div>
-                  ) : data.customers.filter((customer) => balanceFor(data, customer.id) > 0).slice(0, 4).map((customer) => (
-                    <button className="debt-row" key={customer.id} onClick={() => { setSelectedCustomer(customer.id); navigate("customers"); }}>
-                      <div className="customer-avatar">{customer.name.slice(0, 1).toUpperCase()}</div>
-                      <div className="debt-name"><strong>{customer.name}</strong><span>{customer.phone || tx(language, "No phone added")}</span></div>
-                      <strong className="debt-amount">{formatLkr(balanceFor(data, customer.id))}</strong>
-                    </button>
-                  ))}
-                  <button className="glance-footer" onClick={() => navigate("customers")}>{tx(language, "Open customer accounts")} <ArrowUpRight size={14} /></button>
-                </section>
-              </div>
+                <SalesChart days={dailySalesTrend} measure={chartMeasure} />
+              </section>
             </>
           )}
 
-          {view === "sales" && (
-            <PageSection
-              eyebrow={tx(language, "DAILY RECORD")}
-              title={tx(language, "Sales")}
-              subtitle={tx(language, "Every ticket sold, with its payment status.")}
-              action={<button className={buttonClass("primary")} onClick={() => setModal("sale")}><Plus size={17} /> {label("newSale", language)}</button>}
-            >
-              <section className="panel table-panel">
-                {data.sales.length ? <SalesTable data={data} sales={[...data.sales].sort((a, b) => b.createdAt.localeCompare(a.createdAt))} language={language} /> : <EmptyState icon={Ticket} title={tx(language, "No sales yet")} detail={tx(language, "Record a sale after adding tickets to stock.")} action={tx(language, "Record a sale")} onAction={() => setModal("sale")} />}
+          {page === "sellers" && (
+            <section className="panel">
+              {!activeSeller ? (
+                <>
+                  <div className="panel-toolbar">
+                    <input className="search-input" value={search} onChange={(event) => setSearch(event.target.value)} placeholder={t("searchSeller")} />
+                    <button className="button button-primary" onClick={() => setShowSellerForm(true)}><Plus size={18} />{t("newSeller")}</button>
+                  </div>
+                  {filteredSellers.length === 0 ? <Empty text={t("noSellers")} /> : (
+                    <div className="seller-list">
+                      {filteredSellers.map((seller) => {
+                        const balance = getSellerBalanceCents(seller.id, data.sellerTransactions);
+                        return <button className="seller-row" key={seller.id} onClick={() => setActiveSellerId(seller.id)}>
+                          <span><strong>{seller.name}</strong><small>{seller.phone || "—"}</small></span><Status cents={balance} language={language} /><span className="button button-secondary">{t("sellerLedger")}</span>
+                        </button>;
+                      })}
+                    </div>
+                  )}
+                  {showSellerForm && <Modal title={t("newSeller")} onClose={() => setShowSellerForm(false)}>
+                    <form className="stack-form" onSubmit={saveSeller}>
+                      <Field label={t("sellerName")}><input name="name" required autoFocus /></Field>
+                      <Field label={t("phoneOptional")}><input name="phone" type="tel" /></Field>
+                      <ModalActions onCancel={() => setShowSellerForm(false)} cancel={t("cancel")} save={t("saveSeller")} />
+                    </form>
+                  </Modal>}
+                </>
+              ) : (
+                <>
+                  <div className="detail-heading">
+                    <button className="button button-secondary" onClick={() => setActiveSellerId("")}>{t("sellerList")}</button>
+                    <div><h2>{activeSeller.name}</h2><p>{activeSeller.phone || "—"}</p></div>
+                    <Status cents={sellerBalance} language={language} />
+                    <button className="button button-secondary" onClick={() => {
+                      setPage("daily");
+                      setEntrySellerId(activeSeller.id);
+                      setEntryLendingPrice(formatInputCents(data.settings.defaultLendingPriceCents ?? DEFAULT_LENDING_PRICE_CENTS));
+                    }}>{t("addEntry")}</button>
+                    <button className="button button-secondary" onClick={() => setShowOpeningForm(true)}>{t("addOpeningBalance")}</button>
+                  </div>
+                  <h3>{t("transactionHistory")}</h3>
+                  {sellerRows.length === 0 ? <Empty text={t("noSellerEntries")} /> : (
+                    <div className="table-wrap"><table className="data-table"><thead><tr><th>{t("date")}</th><th>{t("type")}</th><th>{t("agent")}</th><th>{t("quantity")}</th><th className="money">{t("netBill")}</th><th className="money">{t("cashPaid")}</th><th className="money">{t("runningBalance")}</th><th /></tr></thead><tbody>
+                      {sellerRows.map(({ transaction, runningBalanceCents }) => <tr key={transaction.id}>
+                        <td>{transaction.date}</td><td>{entryTypeLabel(transaction, t)}</td><td>{transaction.agentId ?? (transaction.kind === "sale" ? t("sharedStock") : "—")}</td><td>{transaction.quantity || "—"}</td>
+                        <td className="money">{moneyText(transaction.netBillCents)}</td><td className="money">{moneyText(transaction.cashReceivedCents)}</td><td className="money"><Status cents={runningBalanceCents} language={language} /></td>
+                        <td><button className="icon-button" aria-label={t("deleteEntry")} onClick={() => deleteSellerEntry(transaction.id)}><Trash2 size={17} /></button></td>
+                      </tr>)}
+                    </tbody></table></div>
+                  )}
+                  {showOpeningForm && <Modal title={t("addOpeningBalance")} onClose={() => setShowOpeningForm(false)}>
+                    <p className="help-text">{t("openingBalanceHelp")}</p>
+                    <form className="stack-form" onSubmit={saveSellerOpening}>
+                      <Field label={t("date")}><input type="date" name="date" required defaultValue={TODAY()} /></Field>
+                      <Field label={t("transactionType")}><select name="balanceType"><option value="due">{t("openingDue")}</option><option value="advance">{t("openingAdvance")}</option></select></Field>
+                      <AmountField label={t("startingAmount")} name="amount" />
+                      <Field label={t("noteOptional")}><input name="note" /></Field>
+                      <ModalActions onCancel={() => setShowOpeningForm(false)} cancel={t("cancel")} save={t("saveEntry")} />
+                    </form>
+                  </Modal>}
+                </>
+              )}
+            </section>
+          )}
+
+          {page === "agents" && (
+            <>
+              <div className="agent-tabs">{AGENTS.map((agent) => <button key={agent} className={`agent-tab ${activeAgent === agent ? "selected" : ""}`} onClick={() => setActiveAgent(agent)}>{agent}</button>)}</div>
+              <section className="metrics two">
+                <Metric title={t("agentBalance")} value={moneyText(getSupplierBalanceCents(activeAgent, data.supplierTransactions))} detail={activeAgent} />
+                <Metric title={t("availableTickets")} value={getAvailableTicketCount(activeAgent, data.supplierTransactions, data.sellerTransactions)} detail={activeAgent} />
               </section>
-            </PageSection>
-          )}
-
-          {view === "customers" && (
-            <PageSection
-              eyebrow={tx(language, "PEOPLE & CREDIT")}
-              title={label("customers", language)}
-              subtitle={tx(language, "See who owes what, record payments, and keep statements together.")}
-              action={<button className={buttonClass("primary")} onClick={() => setModal("customer")}><Plus size={17} /> {tx(language, "Add customer")}</button>}
-            >
-              <div className="customer-toolbar">
-                <div className="search-box"><Search size={17} /><input aria-label={tx(language, "Search name or phone")} placeholder={tx(language, "Search name or phone")} value={search} onChange={(event) => setSearch(event.target.value)} /></div>
-                <div className="balance-total"><span>{tx(language, "Total outstanding")}</span><strong>{formatLkr(totalCustomerDebt)}</strong></div>
+              <div className="two-panels">
+                <section className="panel">
+                  <PanelHeading title={t("recordTickets")} />
+                  <form className="form-grid" onSubmit={saveAgentTickets}>
+                    <Field label={t("date")}><input type="date" name="date" required defaultValue={agentDate} onChange={(event) => setAgentDate(event.target.value)} /></Field>
+                    <PriceField key={`${activeAgent}-${data.settings.defaultTicketPriceCents}`} label={t("ticketPrice")} settingsPrice={data.settings.defaultTicketPriceCents} otherLabel={t("customPrice")} />
+                    <Field label={t("quantity")}><input type="number" name="quantity" min="1" step="1" defaultValue="1" required /></Field>
+                    <AmountField key={activeAgent} label={t("purchasePrice")} name="purchasePrice" defaultValue={formatInputCents(data.settings.defaultPurchasePriceCents ?? DEFAULT_PURCHASE_PRICE_CENTS)} />
+                    <Field label={t("noteOptional")}><input name="note" /></Field>
+                    <button className="button button-primary" type="submit">{t("recordTickets")}</button>
+                  </form>
+                  <div className="divider" />
+                  <PanelHeading title={t("recordPayment")} />
+                  <form className="form-grid" onSubmit={saveAgentPayment}>
+                    <Field label={t("date")}><input type="date" name="date" required defaultValue={agentDate} /></Field>
+                    <AmountField label={t("amountReceived")} name="amount" />
+                    <Field label={t("noteOptional")}><input name="note" /></Field>
+                    <button className="button button-primary" type="submit">{t("recordPayment")}</button>
+                  </form>
+                  <button className="text-button" onClick={() => setShowOpeningForm(true)}>{t("recordOpeningPayable")}</button>
+                </section>
+                <section className="panel">
+                  <PanelHeading title={t("supplierHistory")} />
+                  <SupplierTable entries={data.supplierTransactions.filter((entry) => entry.agentId === activeAgent).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))} language={language} canCorrect={(id) => !batchHasSales(id)} onCorrect={openBatchCorrection} />
+                </section>
               </div>
-              {filteredCustomers.length === 0 ? (
-                <section className="panel"><EmptyState icon={Users} title={tx(language, search ? "No matching customers" : "No customers added")} detail={tx(language, search ? "Try another name or phone number." : "Customers added during sales will also appear here.")} action={tx(language, "Add a customer")} onAction={() => setModal("customer")} /></section>
-              ) : (
-                <section className="panel customer-list">
-                  <div className="list-header"><span>{tx(language, "CUSTOMER")}</span><span>{tx(language, "PHONE")}</span><span>{tx(language, "OPEN BALANCE")}</span><span>{tx(language, "ACTIONS")}</span></div>
-                  {filteredCustomers.map((customer) => {
-                    const balance = balanceFor(data, customer.id);
-                    const lastSale = [...data.sales].reverse().find((sale) => sale.customerId === customer.id);
-                    return (
-                      <div className="customer-list-row" key={customer.id}>
-                        <div className="customer-cell"><div className="customer-avatar">{customer.name.slice(0, 1).toUpperCase()}</div><div><strong>{customer.name}</strong><span>{lastSale ? `Last sale ${new Date(lastSale.createdAt).toLocaleDateString("en-LK")}` : "Opening balance"}</span></div></div>
-                        <span className="phone-cell">{customer.phone || "—"}</span>
-                        <strong className={balance > 0 ? "debt-amount" : balance < 0 ? "credit-amount" : "neutral-amount"}>{balance < 0 ? `Credit ${formatLkr(Math.abs(balance))}` : formatLkr(balance)}</strong>
-                        <div className="row-actions">
-                          <button className="small-action" onClick={() => { setSelectedCustomer(customer.id); setModal("payment"); }}>{tx(language, "Payment")}</button>
-                          <button className="small-action" onClick={() => { setSelectedCustomer(customer.id); setModal("sale"); }}>{label("newSale", language)}</button>
-                          <button className="small-action reminder-icon" title="WhatsApp reminder" aria-label={`WhatsApp reminder for ${customer.name}`} onClick={() => void sendCustomerReminder(customer, "whatsapp")}><MessageCircle size={14} /></button>
-                          <button className="small-action reminder-icon" title="SMS reminder" aria-label={`SMS reminder for ${customer.name}`} onClick={() => void sendCustomerReminder(customer, "sms")}><MessageSquareText size={14} /></button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </section>
-              )}
-              <div className="ledger-note"><BookOpen size={17} /><span>{tx(language, "Balances are calculated from sales, opening balances, and payments. They are not overwritten when a payment is recorded.")}</span></div>
-            </PageSection>
-          )}
-
-          {view === "purchases" && (
-            <PageSection
-              eyebrow={tx(language, "TICKET STOCK")}
-              title={tx(language, "Purchases & returns")}
-              subtitle={tx(language, "Log deliveries from each supplier and record tickets returned.")}
-              action={<div className="inline-actions"><button className={buttonClass("secondary")} onClick={() => setModal("return")}><ArrowUpRight size={16} /> {tx(language, "Record return")}</button><button className={buttonClass("primary")} onClick={() => setModal("purchase")}><Plus size={17} /> {label("addPurchase", language)}</button></div>}
-            >
-              {data.purchases.length === 0 ? (
-                <section className="panel"><EmptyState icon={ShoppingBag} title={tx(language, "No deliveries recorded")} detail={tx(language, "Enter the actual supplier cost and serial range from the delivery. Values are not pre-filled.")} action={tx(language, "Add first delivery")} onAction={() => setModal("purchase")} /></section>
-              ) : (
-                <>
-                  <div className="metric-grid purchase-metrics">
-                    {LOTTERIES.map((lottery) => {
-                      const drawDates = data.purchases.filter((purchase) => purchase.lottery === lottery).map((purchase) => purchase.drawDate).filter((date, index, all) => all.indexOf(date) === index);
-                      const stock = drawDates.reduce((sum, date) => sum + inventorySummary(data.purchases, data.sales, data.returns, lottery, date).closing, 0);
-                      return <MetricCard key={lottery} title={`${lottery} tickets on hand`} value={String(stock)} caption={`${drawDates.length} draw${drawDates.length === 1 ? "" : "s"} recorded`} icon={Ticket} color={lottery === "NLB" ? "violet" : "green"} />;
-                    })}
-                  </div>
-                  <section className="panel table-panel"><PurchasesTable data={data} /></section>
-                </>
-              )}
-            </PageSection>
-          )}
-
-          {view === "winning" && (
-            <PageSection
-              eyebrow={tx(language, "PRIZE CONTROL")}
-              title={tx(language, "Winning tickets")}
-              subtitle={tx(language, "Track each serial from receipt to confirmed credit. Unconfirmed tickets never reduce customer debt.")}
-              action={<button className={buttonClass("primary")} onClick={() => setModal("winning")}><Plus size={17} /> {tx(language, "Record ticket")}</button>}
-            >
-              {data.settings.maxPrizeCents === null && (
-                <div className="ledger-note warning-hint"><CircleHelp size={17} /><span>Set the maximum prize you accept in Settings before recording a winning ticket. No claim limit is assumed.</span><button className="text-link" onClick={() => navigate("settings")}>Open settings</button></div>
-              )}
-              {data.winningTickets.length === 0 ? (
-                <section className="panel"><EmptyState icon={Ticket} title={tx(language, "No winning tickets recorded")} detail={tx(language, "Record the draw, ticket serial, customer, and confirmed prize amount.")} action={tx(language, "Record ticket")} onAction={() => setModal("winning")} /></section>
-              ) : (
-                <section className="panel table-panel">
-                  <div className="table-scroll"><table className="data-table"><thead><tr><th>Ticket / customer</th><th>Draw</th><th>Prize</th><th>Status</th><th>Supplier receipt</th><th>Next action</th></tr></thead><tbody>
-                    {[...data.winningTickets].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((ticket) => {
-                      const customer = data.customers.find((item) => item.id === ticket.customerId);
-                      return <tr key={ticket.id}>
-                        <td><strong>{ticket.lottery} · {ticket.serial}</strong><small>{customer?.name ?? "Customer"} · {new Date(ticket.createdAt).toLocaleDateString("en-LK")}</small></td>
-                        <td>{ticket.drawNumber}</td>
-                        <td>{formatLkr(ticket.prizeCents)}</td>
-                        <td><span className={`status-pill ${ticket.status === "credited" ? "status-paid" : "status-credit"}`}>{winningStatusLabel(ticket.status)}</span></td>
-                        <td>{ticket.receiptReference ?? "—"}{ticket.receivedBy && <small>Received by {ticket.receivedBy}</small>}</td>
-                        <td><div className="row-actions">
-                          {ticket.status === "received" && <button className="small-action" onClick={() => { setSelectedTicketId(ticket.id); setModal("handover"); }}>Hand to supplier</button>}
-                          {ticket.status === "referred_to_board" && <button className="small-action" onClick={() => markTicketHandedToBoard(ticket.id)}>Record board handover</button>}
-                          {(ticket.status === "handed_to_supplier" || ticket.status === "handed_to_board") && <>
-                            <button className="small-action" onClick={() => settleWinningTicket(ticket.id, "credited")}>Mark credited</button>
-                            <button className="small-action" onClick={() => settleWinningTicket(ticket.id, "reimbursed")}>Mark reimbursed</button>
-                          </>}
-                          {["received", "referred_to_board", "handed_to_supplier", "handed_to_board"].includes(ticket.status) && <button className="small-action" onClick={() => {
-                            if (rejectIfDayClosed()) return;
-                            if (window.confirm("Mark this ticket as rejected? This records the rejection and does not apply its prize to the customer.")) {
-                              setData({ ...data, winningTickets: data.winningTickets.map((item) => item.id === ticket.id ? { ...item, status: "rejected" } : item) });
-                              setNotice("Ticket marked rejected; no customer or supplier credit was applied.");
-                            }
-                          }}>Reject</button>}
-                        </div></td>
-                      </tr>;
-                    })}
-                  </tbody></table></div>
-                </section>
-              )}
-              <div className="ledger-note"><BookOpen size={17} /><span>{tx(language, "A prize only reduces a customer balance after supplier or board credit is confirmed. Large prizes above your configured limit are referred to the board.")}</span></div>
-            </PageSection>
-          )}
-
-          {view === "suppliers" && (
-            <PageSection
-              eyebrow={tx(language, "SUPPLIER LEDGERS")}
-              title={tx(language, "Supplier accounts")}
-              subtitle={tx(language, "Balances are calculated from opening amounts, deliveries, returns, payments, deposits, and credited prizes.")}
-              action={<div className="inline-actions"><button className={buttonClass("secondary")} onClick={() => setModal("supplierOpening")}>{tx(language, "Opening balance")}</button><button className={buttonClass("secondary")} onClick={() => setModal("supplierPayment")}><Banknote size={16} /> {tx(language, "Cash payment")}</button><button className={buttonClass("primary")} onClick={() => navigate("cash")}><Landmark size={16} /> {tx(language, "Bank deposit")}</button></div>}
-            >
-              {data.settings.suppliers.length === 0 ? (
-                <section className="panel"><EmptyState icon={Landmark} title={tx(language, "No suppliers set up")} detail={tx(language, "Add your supplier names in Settings before recording supplier balances or payments.")} action={tx(language, "Open settings")} onAction={() => navigate("settings")} /></section>
-              ) : (
-                <>
-                  <div className="supplier-account-grid">
-                    {data.settings.suppliers.map((supplier) => {
-                      const balance = supplierBalanceFor(data, supplier);
-                      return <button key={supplier} className={`supplier-account-card ${supplier === (selectedSupplier || data.settings.suppliers[0]) ? "supplier-account-selected" : ""}`} onClick={() => setSelectedSupplier(supplier)}>
-                        <span className="supplier-card-icon"><Landmark size={18} /></span><span className="supplier-card-name">{supplier}</span><strong>{formatLkr(Math.abs(balance))}</strong><small>{balance >= 0 ? "We owe this supplier" : "Supplier owes us"}</small>
-                      </button>;
-                    })}
-                  </div>
-                  {(() => {
-                    const supplier = selectedSupplier && data.settings.suppliers.includes(selectedSupplier) ? selectedSupplier : data.settings.suppliers[0];
-                    const rows = supplierLedgerRows(data, supplier);
-                    let runningBalance = 0;
-                    return <section className="panel supplier-ledger-panel">
-                      <div className="panel-heading"><div><h2>{supplier} ledger</h2><p>Each line changes the running amount we owe.</p></div><strong className={supplierBalanceFor(data, supplier) < 0 ? "credit-amount" : "debt-amount"}>{supplierBalanceFor(data, supplier) < 0 ? "Supplier owes us " : "We owe "}{formatLkr(Math.abs(supplierBalanceFor(data, supplier)))}</strong></div>
-                      {rows.length === 0 ? <EmptyState icon={BookOpen} title="No ledger entries yet" detail="Record an opening balance or a delivery to start this account." action="Set opening balance" onAction={() => setModal("supplierOpening")} /> :
-                        <div className="table-scroll"><table className="data-table"><thead><tr><th>Date</th><th>Entry</th><th>Change</th><th>Balance</th></tr></thead><tbody>{rows.map((row) => {
-                          runningBalance += row.changeCents;
-                          return <tr key={row.id}><td>{new Date(row.date).toLocaleDateString("en-LK")}</td><td>{row.description}</td><td className={row.changeCents < 0 ? "credit-amount" : "debt-amount"}>{row.changeCents < 0 ? "−" : "+"}{formatLkr(Math.abs(row.changeCents))}</td><td><strong>{formatLkr(runningBalance)}</strong></td></tr>;
-                        })}</tbody></table></div>}
-                    </section>;
-                  })()}
-                  <div className="ledger-note"><CircleHelp size={17} /><span>Deposits linked to a supplier reduce that account once; they are not duplicated as separate payments. Winning tickets only count after they are marked credited.</span></div>
-                </>
-              )}
-            </PageSection>
-          )}
-
-          {view === "cash" && (() => {
-            const date = todayString();
-            const todayClose = [...data.dayCloses].reverse().find((close) => close.date === date);
-            const openingCash = todayClose?.openingCashCents ?? openingCashFor(data, date);
-            const openingCashPreview = parseLkrToCents(cashOpeningInput) ?? openingCash;
-            const expectedCash = openingCashPreview === null ? null : dailyCashExpectedCents(date, openingCashPreview, data.sales, data.payments, data.supplierPayments, data.bankDeposits, data.expenses);
-            const isClosed = lastDayStatus(data.dayStatusEvents, date) === "closed";
-            return <PageSection
-              eyebrow={tx(language, "CASH CONTROL")}
-              title={tx(language, "Bank & day close")}
-              subtitle={tx(language, "Record deposits and expenses, then compare expected cash with the physical count.")}
-              action={<div className="inline-actions"><button className={buttonClass("secondary")} onClick={() => setModal("expense")}>{tx(language, "Record expense")}</button><button className={buttonClass("primary")} onClick={() => setModal("deposit")}><Plus size={17} /> {tx(language, "Add deposit")}</button></div>}
-            >
-              <div className="metric-grid cash-metrics">
-                <MetricCard title={tx(language, "Expected cash in hand")} value={todayClose ? formatLkr(todayClose.expectedCashCents) : expectedCash === null ? tx(language, "Set opening cash") : formatLkr(expectedCash)} caption={tx(language, "Opening + collected − outgoings")} icon={Wallet} color="green" />
-                <MetricCard title={tx(language, "Bank deposits today")} value={formatLkr(data.bankDeposits.filter((deposit) => localDateKey(deposit.createdAt) === date).reduce((sum, deposit) => sum + deposit.amountCents, 0))} caption={tx(language, "Counted once as cash leaving")} icon={Landmark} color="blue" />
-                <MetricCard title={tx(language, "Cash expenses today")} value={formatLkr(data.expenses.filter((expense) => localDateKey(expense.createdAt) === date).reduce((sum, expense) => sum + expense.amountCents, 0))} caption={tx(language, "Including prize change paid")} icon={ArrowUpRight} color="amber" />
-                <MetricCard title={tx(language, "Bank accounts")} value={String(data.settings.bankAccounts.length)} caption={tx(language, "Configured in Settings")} icon={CreditCard} color="violet" />
-              </div>
-              {isClosed && todayClose ? (
-                <section className="panel close-summary">
-                  <div className="close-status"><div className="check-circle">✓</div><div><strong>{tx(language, "Day closed")}</strong><span>{new Date(todayClose.createdAt).toLocaleString("en-LK")}</span></div><button className={buttonClass("secondary")} onClick={reopenBusinessDay}>{tx(language, "Reopen day")}</button></div>
-                  <div className="close-values"><div><span>Expected</span><strong>{formatLkr(todayClose.expectedCashCents)}</strong></div><div><span>Counted</span><strong>{formatLkr(todayClose.countedCashCents)}</strong></div><div><span>Difference</span><strong className={todayClose.countedCashCents === todayClose.expectedCashCents ? "credit-amount" : "debt-amount"}>{formatLkr(todayClose.countedCashCents - todayClose.expectedCashCents)}</strong></div></div>
-                  {todayClose.varianceNote && <div className="field-hint"><CircleHelp size={15} /> {todayClose.varianceNote}</div>}
-                </section>
-              ) : (
-                <form className="panel day-close-form" onSubmit={closeBusinessDay}>
-                  <div className="panel-heading"><div><h2>{tx(language, "End-of-day cash count")}</h2><p>{new Date(`${date}T00:00:00`).toLocaleDateString("en-LK", { weekday: "long", day: "numeric", month: "long" })}</p></div><span className="status-pill status-credit">{tx(language, "Open")}</span></div>
-                  <div className="close-input-grid">
-                    <label className="field"><span>{tx(language, "Opening cash")} <small>LKR</small></span><div className="amount-field"><b>LKR</b><input name="openingCash" inputMode="decimal" value={cashOpeningInput || (openingCash === null ? "" : (openingCash / 100).toFixed(2))} onChange={(event) => setCashOpeningInput(event.target.value)} placeholder={tx(language, "Enter counted opening cash")} required /></div></label>
-                    <div className="expected-preview"><span>Calculated expected cash</span><strong>{expectedCash === null ? "Enter opening cash" : formatLkr(expectedCash)}</strong></div>
-                    <label className="field"><span>{tx(language, "Physical cash count")} <small>LKR</small></span><div className="amount-field"><b>LKR</b><input name="countedCash" inputMode="decimal" placeholder={tx(language, "Count the cash in hand")} required /></div></label>
-                    <label className="field"><span>{tx(language, "Variance note")} <small>{tx(language, "Required if count differs")}</small></span><input name="varianceNote" placeholder={tx(language, "Explain any shortage or excess")} /></label>
-                  </div>
-                  <div className="field-hint"><CircleHelp size={15} /> Expected = opening cash + cash from sales and customer payments − supplier cash payments − deposits − expenses. A linked deposit reduces cash and the supplier balance once.</div>
-                  <div className="form-footer"><span className="form-hint">{tx(language, "Closing locks today's sales, payments, deposits, and expenses. Reopening requires an owner reason.")}</span><button type="submit" className={buttonClass("primary")}>{tx(language, "Close business day")}</button></div>
+              {showOpeningForm && <Modal title={t("recordOpeningPayable")} onClose={() => setShowOpeningForm(false)}>
+                <p className="help-text">{t("openingBalanceHelp")}</p>
+                <form className="stack-form" onSubmit={saveAgentOpening}>
+                  <Field label={t("date")}><input type="date" name="date" required defaultValue={TODAY()} /></Field>
+                  <AmountField label={t("startingAmount")} name="amount" />
+                  <Field label={t("noteOptional")}><input name="note" /></Field>
+                  <ModalActions onCancel={() => setShowOpeningForm(false)} cancel={t("cancel")} save={t("saveEntry")} />
                 </form>
-              )}
-              <div className="cash-record-grid">
-                <section className="panel settings-panel"><div className="panel-heading"><div><h2>Recent deposits</h2><p>Bank slip references and supplier allocation</p></div></div>{data.bankDeposits.length === 0 ? <p className="muted-copy">No bank deposits recorded.</p> : <div className="compact-record-list">{[...data.bankDeposits].reverse().slice(0, 6).map((deposit) => <div className="compact-record" key={deposit.id}><div><strong>{deposit.bankAccount}</strong><span>{deposit.supplierId ? `For ${deposit.supplierId}` : "Own account"}{deposit.slipReference ? ` · Slip ${deposit.slipReference}` : ""}</span></div><strong>{formatLkr(deposit.amountCents)}</strong></div>)}</div>}</section>
-                <section className="panel settings-panel"><div className="panel-heading"><div><h2>Recent expenses</h2><p>Cash out including prize change paid</p></div></div>{data.expenses.length === 0 ? <p className="muted-copy">No cash expenses recorded.</p> : <div className="compact-record-list">{[...data.expenses].reverse().slice(0, 6).map((expense) => <div className="compact-record" key={expense.id}><div><strong>{expense.category}</strong><span>{new Date(expense.createdAt).toLocaleDateString("en-LK")}</span></div><strong>{formatLkr(expense.amountCents)}</strong></div>)}</div>}</section>
-              </div>
-              <section className="panel day-history-panel"><div className="panel-heading"><div><h2>Day-close history</h2><p>Close counts and owner reopen actions are retained.</p></div></div>{data.dayCloses.length === 0 ? <p className="muted-copy">No days closed yet.</p> : <div className="table-scroll"><table className="data-table"><thead><tr><th>Date</th><th>Opening</th><th>Expected</th><th>Counted</th><th>Variance</th><th>Reason</th></tr></thead><tbody>{[...data.dayCloses].reverse().map((close) => <tr key={close.id}><td>{close.date}</td><td>{formatLkr(close.openingCashCents)}</td><td>{formatLkr(close.expectedCashCents)}</td><td>{formatLkr(close.countedCashCents)}</td><td>{formatLkr(close.countedCashCents - close.expectedCashCents)}</td><td>{close.varianceNote || "—"}</td></tr>)}</tbody></table></div>}
-                {data.dayStatusEvents.length > 0 && <div className="day-audit-list"><strong>Owner audit history</strong>{[...data.dayStatusEvents].reverse().map((event) => <div className="compact-record" key={event.id}><div><strong>{event.date} · {event.status === "closed" ? "Day closed" : "Day reopened"}</strong><span>{event.reason}</span></div><small>{new Date(event.createdAt).toLocaleString("en-LK")}</small></div>)}</div>}
-              </section>
-            </PageSection>;
-          })()}
+              </Modal>}
+            </>
+          )}
 
-          {view === "reports" && (
-            <PageSection
-              eyebrow={tx(language, "BUSINESS SUMMARY")}
-              title={tx(language, "Reports")}
-              subtitle={tx(language, "Review ticket movement, customer credit, supplier debt, and estimated operating results.")}
-              action={<div className="inline-actions report-actions"><button className={buttonClass("secondary")} onClick={() => window.print()}><Printer size={16} /> Save as PDF</button><button className={buttonClass("primary")} onClick={downloadReport}><FileSpreadsheet size={16} /> Export Excel / CSV</button></div>}
-            >
-              <div className="report-toolbar">
-                <label className="field"><span>Report period</span><select value={reportPeriod} onChange={(event) => setReportPeriod(event.target.value as ReportPeriod)}><option value="daily">Daily</option><option value="weekly">Weekly (7 days)</option><option value="monthly">Month to date</option></select></label>
-                <label className="field"><span>Ending date</span><input type="date" value={reportEndDate} onChange={(event) => setReportEndDate(event.target.value)} /></label>
-                <div className="report-date-label"><span>Selected dates</span><strong>{reportRange.from} — {reportRange.to}</strong></div>
-              </div>
-              <div className="printable-report">
-                <div className="report-print-title"><h1>{tx(language, "Lottery Agent Business Report")}</h1><p>{reportRange.from} — {reportRange.to}</p></div>
-                <div className="report-section-heading"><div><h2>{tx(language, "Ticket movement")}</h2><p>{tx(language, "Ticket counts cover recorded purchases through the selected period end.")}</p></div><span className="report-range-chip">{reportRange.from} – {reportRange.to}</span></div>
-                <div className="metric-grid report-metrics">
-                  <MetricCard title={tx(language, "Tickets bought")} value={String(reportSummary.ticketsBought)} caption={tx(language, "Received during this period")} icon={ShoppingBag} color="violet" />
-                  <MetricCard title={tx(language, "Tickets sold")} value={String(reportSummary.ticketsSold)} caption={tx(language, "Sold during this period")} icon={Ticket} color="green" />
-                  <MetricCard title={tx(language, "Tickets returned")} value={String(reportSummary.ticketsReturned)} caption={tx(language, "Returned during this period")} icon={ArrowUpRight} color="amber" />
-                  <MetricCard title={tx(language, "Remaining stock")} value={String(reportSummary.ticketsClosing)} caption={`${tx(language, "Opening stock")}: ${reportSummary.ticketsOpening}`} icon={BookOpen} color="blue" />
+          {page === "reports" && (
+            <div className="report-layout">
+              <section className="panel">
+                <PanelHeading title={t("salesChart")} subtitle={t("salesChartHelp")} />
+                <div className="chart-controls">
+                  <button className={`button ${chartMeasure === "tickets" ? "button-primary" : "button-secondary"}`} onClick={() => setChartMeasure("tickets")}>{t("ticketsLabel")}</button>
+                  <button className={`button ${chartMeasure === "sales" ? "button-primary" : "button-secondary"}`} onClick={() => setChartMeasure("sales")}>{t("salesValue")}</button>
                 </div>
-                <section className="panel report-breakdown">
-                  <div className="panel-heading"><div><h2>{tx(language, "Sales, cash & operating result")}</h2><p>{tx(language, "Commission is shown separately; it is not added into the profit estimate.")}</p></div></div>
-                  <div className="report-value-grid">
-                    <ReportValue label={tx(language, "Ticket sales")} value={reportSummary.salesCents} />
-                    <ReportValue label={tx(language, "Credit given")} value={reportSummary.creditGivenCents} />
-                    <ReportValue label={tx(language, "Money collected")} value={reportSummary.moneyCollectedCents} />
-                    <ReportValue label={tx(language, "Sold ticket cost")} value={reportSummary.ticketCostCents} />
-                    <ReportValue label={tx(language, "Recorded commission")} value={reportSummary.commissionCents} />
-                    <ReportValue label={tx(language, "Cash expenses")} value={reportSummary.expensesCents} />
-                    <ReportValue label={tx(language, "Estimated operating result")} value={reportSummary.estimatedProfitCents} emphasis />
-                    <ReportValue label={tx(language, "Current customer debt")} value={reportSummary.customerDebtCents} />
-                    <ReportValue label={tx(language, "Current supplier debt")} value={reportSummary.supplierDebtCents} />
-                  </div>
-                  <div className="field-hint"><CircleHelp size={15} /> {tx(language, "Estimate formula: ticket sales − allocated cost of tickets sold − recorded expenses. Commission is separate because its accounting treatment has not been confirmed.")}</div>
-                </section>
-                <section className="panel report-breakdown"><div className="panel-heading"><div><h2>{tx(language, "Ticket counts by lottery")}</h2><p>{tx(language, "Transactions recorded within the selected period.")}</p></div></div>
-                  <div className="table-scroll"><table className="data-table"><thead><tr><th>{tx(language, "Lottery")}</th><th>{tx(language, "Tickets bought")}</th><th>{tx(language, "Tickets sold")}</th><th>{tx(language, "Tickets returned")}</th><th>{tx(language, "Estimated stock remaining")}</th></tr></thead><tbody>{LOTTERIES.map((lottery) => {
-                    const lotteryPurchases = data.purchases.filter((purchase) => purchase.lottery === lottery);
-                    const bought = lotteryPurchases.filter((purchase) => localDateKey(purchase.createdAt) >= reportRange.from && localDateKey(purchase.createdAt) <= reportRange.to).reduce((sum, purchase) => sum + purchase.quantity, 0);
-                    const sold = data.sales.filter((sale) => sale.lottery === lottery && localDateKey(sale.createdAt) >= reportRange.from && localDateKey(sale.createdAt) <= reportRange.to).reduce((sum, sale) => sum + sale.quantity, 0);
-                    const returned = data.returns.filter((item) => {
-                      const purchase = data.purchases.find((candidate) => candidate.id === item.purchaseId);
-                      return purchase?.lottery === lottery && localDateKey(item.createdAt) >= reportRange.from && localDateKey(item.createdAt) <= reportRange.to;
-                    }).reduce((sum, item) => sum + item.quantity, 0);
-                    const stock = Math.max(0, lotteryPurchases.filter((purchase) => localDateKey(purchase.createdAt) <= reportRange.to).reduce((sum, purchase) => sum + purchase.quantity, 0)
-                      - data.sales.filter((sale) => sale.lottery === lottery && localDateKey(sale.createdAt) <= reportRange.to).reduce((sum, sale) => sum + sale.quantity, 0)
-                      - data.returns.filter((item) => {
-                        const purchase = data.purchases.find((candidate) => candidate.id === item.purchaseId);
-                        return purchase?.lottery === lottery && localDateKey(item.createdAt) <= reportRange.to;
-                      }).reduce((sum, item) => sum + item.quantity, 0));
-                    return <tr key={lottery}><td><span className={`lottery-tag lottery-${lottery.toLowerCase()}`}>{lottery}</span></td><td>{bought}</td><td>{sold}</td><td>{returned}</td><td>{stock}</td></tr>;
-                  })}</tbody></table></div>
-                </section>
-              </div>
-            </PageSection>
+                <SalesChart days={salesTrend} measure={chartMeasure} />
+              </section>
+              <section className="panel">
+                <PanelHeading title={t("dailyReport")} />
+                <div className="report-toolbar"><Field label={t("selectDate")}><input type="date" value={reportDate} onChange={(event) => { if (isValidDateKey(event.target.value)) setReportDate(event.target.value); }} /></Field><button className="button button-secondary" onClick={() => exportReport(dailyReport)}><Download size={17} />{t("exportCsv")}</button><button className="button button-secondary" onClick={() => window.print()}><Printer size={17} />{t("printPdf")}</button></div>
+                <ReportGrid items={[
+                  [t("nlbTicketsSold"), dailyReport.ticketsSoldByAgent.NLB],
+                  [t("dlbTicketsSold"), dailyReport.ticketsSoldByAgent.DLB],
+                  [t("grossSales"), moneyText(dailyReport.grossSalesCents)],
+                  [t("cashCollectedToday"), moneyText(dailyReport.cashCollectedCents)],
+                  [t("creditGivenToday"), moneyText(dailyReport.creditGivenCents)],
+                  [t("commissionEarned"), moneyText(dailyReport.commissionEarnedCents)],
+                  [t("sellerCommission"), moneyText(dailyReport.sellerCommissionCents)],
+                  [t("todayProfit"), moneyText(dailyReport.netProfitCents)],
+                  [t("paidToNlb"), moneyText(dailyReport.paidToAgentsByAgentCents.NLB)],
+                  [t("paidToDlb"), moneyText(dailyReport.paidToAgentsByAgentCents.DLB)],
+                ]} />
+              </section>
+              <section className="panel">
+                <PanelHeading title={t("monthlyReport")} />
+                <div className="report-toolbar"><Field label={t("selectMonth")}><input type="month" value={monthlyValue} onChange={(event) => { if (/^\d{4}-\d{2}$/.test(event.target.value)) setMonthlyValue(event.target.value); }} /></Field><button className="button button-secondary" onClick={() => exportReport(selectedMonthlyReport)}><Download size={17} />{t("exportCsv")}</button></div>
+                <ReportGrid items={[
+                  [t("nlbTicketsBought"), monthlyReport.ticketsPurchasedByAgent.NLB],
+                  [t("dlbTicketsBought"), monthlyReport.ticketsPurchasedByAgent.DLB],
+                  [t("nlbTicketsSold"), monthlyReport.ticketsSoldByAgent.NLB],
+                  [t("dlbTicketsSold"), monthlyReport.ticketsSoldByAgent.DLB],
+                  [t("grossSales"), moneyText(monthlyReport.grossSalesCents)],
+                  [t("cashCollectedToday"), moneyText(monthlyReport.cashCollectedCents)],
+                  [t("commissionEarned"), moneyText(monthlyReport.commissionEarnedCents)],
+                  [t("sellerCommission"), moneyText(monthlyReport.sellerCommissionCents)],
+                  [t("monthlyProfit"), moneyText(monthlyReport.netProfitCents)],
+                  [t("paidToNlb"), moneyText(monthlyReport.paidToAgentsByAgentCents.NLB)],
+                  [t("paidToDlb"), moneyText(monthlyReport.paidToAgentsByAgentCents.DLB)],
+                  [t("outstandingReceivables"), moneyText(monthlyReport.outstandingReceivablesCents)],
+                  [t("nlbPayable"), moneyText(monthlyReport.outstandingPayablesByAgentCents.NLB)],
+                  [t("dlbPayable"), moneyText(monthlyReport.outstandingPayablesByAgentCents.DLB)],
+                ]} />
+                <p className="help-text">{t("reportsNote")}</p>
+              </section>
+            </div>
           )}
 
-          {view === "settings" && (
-            <PageSection eyebrow={tx(language, "WORKSPACE")} title={label("settings", language)} subtitle={tx(language, "Set your selling prices and record supplier terms only when confirmed.")}>
-              <form className="settings-stack" onSubmit={saveSettings}>
-                <section className="panel settings-panel">
-                  <div className="panel-heading"><div><h2>{tx(language, "Ticket selling price")}</h2><p>{tx(language, "Effective for new sales; old sales keep their recorded amount.")}</p></div><div className="settings-icon"><Ticket size={19} /></div></div>
-                  <div className="price-fields">
-                    {LOTTERIES.map((lottery) => <label className="field" key={lottery}><span>{lottery} selling price <small>LKR per ticket</small></span><div className="amount-field"><b>LKR</b><input key={`${lottery}-${hydrated}`} name={`price-${lottery}`} inputMode="decimal" defaultValue={(data.settings.prices[lottery] / 100).toFixed(2)} aria-label={`${lottery} selling price`} required /></div></label>)}
-                  </div>
-                  <div className="field-hint"><CircleHelp size={15} /> {tx(language, "The current selling price starts at LKR 40 as you specified. Change it here when needed.")}</div>
-                </section>
-                <section className="panel settings-panel">
-                  <div className="panel-heading"><div><h2>{tx(language, "Suppliers & terms")}</h2><p>{tx(language, "Costs, commissions, and return cutoffs are not assumed.")}</p></div><div className="settings-icon"><Users size={19} /></div></div>
-                  <div className="supplier-editor">
-                    <label className="field"><span>{tx(language, "Add supplier")}</span><input name="newSupplier" placeholder={tx(language, "Supplier / higher agent name")} /></label>
-                    <label className="field"><span>{tx(language, "Choose supplier to set terms")}</span><select name="termSupplier" defaultValue=""><option value="">{tx(language, "Select a supplier")}</option>{data.settings.suppliers.map((supplier) => <option key={supplier} value={supplier}>{supplier}</option>)}</select></label>
-                    <label className="field"><span>{tx(language, "Lottery")}</span><select name="termLottery" defaultValue="NLB"><option value="NLB">NLB</option><option value="DLB">DLB</option></select></label>
-                    <label className="field"><span>{tx(language, "Actual supplier cost")} <small>LKR {tx(language, "per ticket")}</small></span><div className="amount-field"><b>LKR</b><input name="termCost" inputMode="decimal" placeholder={tx(language, "Leave blank until confirmed")} /></div></label>
-                    <label className="field"><span>{tx(language, "Commission")} <small>LKR {tx(language, "per ticket")}</small></span><div className="amount-field"><b>LKR</b><input name="termCommission" inputMode="decimal" placeholder={tx(language, "Leave blank until confirmed")} /></div></label>
-                    <label className="field"><span>{tx(language, "Return cutoff")} <small>{tx(language, "Local time")}</small></span><input name="termCutoff" type="time" /></label>
-                  </div>
-                  {data.settings.suppliers.length > 0 && <div className="supplier-chips">{data.settings.suppliers.map((supplier) => <span className="supplier-chip" key={supplier}>{supplier}<small>{LOTTERIES.map((lottery) => {
-                    const terms = data.settings.terms[`${supplier}::${lottery}`];
-                    return `${lottery}: ${terms?.costCents === null || terms?.costCents === undefined ? "cost not set" : formatLkr(terms.costCents)}`;
-                  }).join(" · ")}</small></span>)}</div>}
-                  <div className="field-hint"><CircleHelp size={15} /> {tx(language, "Enter each supplier's actual terms after confirming them. A return without a configured cutoff asks you to confirm before recording.")}</div>
-                </section>
-                <section className="panel settings-panel">
-                  <div className="panel-heading"><div><h2>{tx(language, "Banks & prize limit")}</h2><p>{tx(language, "Configure accounts for deposits and the maximum prize you accept.")}</p></div><div className="settings-icon"><Landmark size={19} /></div></div>
-                  <div className="supplier-editor">
-                    <label className="field"><span>{tx(language, "Add bank account")}</span><input name="newBankAccount" placeholder={tx(language, "Bank and account name")} /></label>
-                    <label className="field"><span>{tx(language, "Maximum prize accepted")} <small>LKR</small></span><div className="amount-field"><b>LKR</b><input key={`max-prize-${hydrated}`} name="maxPrize" inputMode="decimal" defaultValue={data.settings.maxPrizeCents === null ? "" : (data.settings.maxPrizeCents / 100).toFixed(2)} placeholder={tx(language, "Set before recording prizes")} /></div></label>
-                  </div>
-                  {data.settings.bankAccounts.length > 0 && <div className="supplier-chips">{data.settings.bankAccounts.map((account) => <span className="supplier-chip" key={account}>{account}<small>Available for deposit entries</small></span>)}</div>}
-                  <div className="field-hint"><CircleHelp size={15} /> {tx(language, "Prizes above your limit are referred to the board. A winning ticket does not change customer or supplier balances until it is confirmed as credited.")}</div>
-                </section>
-                <div className="settings-footer"><span><CreditCard size={16} /> {tx(language, "Your data stays in a local SQLite database on this computer.")}</span><div className="inline-actions"><button type="button" className={buttonClass("secondary")} onClick={backupDatabase}>{tx(language, "Create backup")}</button><button type="submit" className={buttonClass("primary")}>{tx(language, "Save settings")}</button></div></div>
+          {page === "settings" && (
+            <>
+            <section className="panel settings-panel">
+              <PanelHeading title={t("priceDefaults")} />
+              <form className="form-grid settings-form" onSubmit={(event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                const defaultPrice = amountInput(form, "defaultPrice");
+                const lendingPrice = amountInput(form, "lendingPrice");
+                const purchasePrice = amountInput(form, "purchasePrice");
+                if (!defaultPrice || !lendingPrice || !purchasePrice || purchasePrice > defaultPrice) {
+                  setNotice("amountInvalid");
+                  return;
+                }
+                setData((current) => ({
+                  ...current,
+                  settings: {
+                    ...current.settings,
+                    defaultTicketPriceCents: defaultPrice,
+                    defaultLendingPriceCents: lendingPrice,
+                    defaultPurchasePriceCents: purchasePrice,
+                  },
+                }));
+                setNotice("settingsSaved");
+              }}>
+                <AmountField label={t("defaultTicketPrice")} name="defaultPrice" defaultValue={formatInputCents(data.settings.defaultTicketPriceCents)} />
+                <AmountField label={t("purchasePrice")} name="purchasePrice" defaultValue={formatInputCents(data.settings.defaultPurchasePriceCents ?? DEFAULT_PURCHASE_PRICE_CENTS)} />
+                <AmountField label={t("lendingPrice")} name="lendingPrice" defaultValue={formatInputCents(data.settings.defaultLendingPriceCents ?? DEFAULT_LENDING_PRICE_CENTS)} />
+                <button className="button button-primary" type="submit">{t("saveSettings")}</button>
               </form>
-            </PageSection>
+              <p className="help-text">{t("commissionHelp")}</p>
+            </section>
+            <section className="panel settings-panel">
+              <PanelHeading title={t("dataManagement")} subtitle={t("dataManagementHelp")} />
+              <div className="backup-row">
+                <button className="button button-secondary" disabled={!hydrated} onClick={verifySavedRecords}>{t("verifyRecords")}</button>
+                <button className="button button-secondary" disabled={!hydrated} onClick={exportPortableData}><Download size={18} />{t("exportData")}</button>
+                <button className="button button-secondary" disabled={!hydrated} onClick={choosePortableData}>{t("importData")}</button>
+                <button className="button button-secondary" onClick={createBackup}>{t("backupDatabase")}</button>
+              </div>
+              {backupNotice && <p className="help-text">{backupNotice}</p>}
+              {transferNotice && <p role="status" className="help-text">{t(transferNotice)}</p>}
+              {verification && <div className="verification-result" role="status">
+                <strong>{t(verification.matches ? "savedMatches" : "savedDiffers")}</strong>
+                <DataSummary check={verification.check} label={t} />
+              </div>}
+            </section>
+            </>
           )}
         </div>
-      </section>
-
-      {modal && (
-        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) closeModal(); }}>
-          <section className="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-            <div className="modal-heading"><div><span className="eyebrow">QUICK ENTRY</span><h2 id="modal-title">{modalTitle[modal]}</h2></div><button className="icon-button" onClick={closeModal} aria-label="Close"><X size={20} /></button></div>
-            {modal === "sale" && <SaleForm data={data} selectedCustomer={selectedCustomer} onSubmit={saveSale} onCancel={closeModal} />}
-            {modal === "purchase" && <PurchaseForm data={data} onSubmit={savePurchase} onCancel={closeModal} />}
-            {modal === "return" && <ReturnForm data={data} onSubmit={saveReturn} onCancel={closeModal} />}
-            {modal === "payment" && <PaymentForm data={data} selectedCustomer={selectedCustomer} onSubmit={savePayment} onCancel={closeModal} />}
-            {modal === "customer" && <CustomerForm onSubmit={saveCustomer} onCancel={closeModal} />}
-            {modal === "winning" && <WinningTicketForm data={data} onSubmit={saveWinningTicket} onCancel={closeModal} />}
-            {modal === "handover" && <HandoverForm data={data} ticketId={selectedTicketId} onSubmit={saveHandover} onCancel={closeModal} />}
-            {modal === "supplierOpening" && <SupplierOpeningForm data={data} selectedSupplier={selectedSupplier} onSubmit={saveSupplierOpening} onCancel={closeModal} />}
-            {modal === "supplierPayment" && <SupplierPaymentForm data={data} selectedSupplier={selectedSupplier} onSubmit={saveSupplierPayment} onCancel={closeModal} />}
-            {modal === "deposit" && <DepositForm data={data} onSubmit={saveDeposit} onCancel={closeModal} />}
-            {modal === "expense" && <ExpenseForm onSubmit={saveExpense} onCancel={closeModal} />}
-          </section>
+      </main>
+      {pendingImport && <Modal title={t("confirmImport")} onClose={() => { if (!importing) setPendingImport(null); }}>
+        <p className="help-text">{t("importExplanation")}</p>
+        <DataSummary check={checkData(pendingImport)} label={t} />
+        {transferNotice && <p role="status">{t(transferNotice)}</p>}
+        <div className="form-actions">
+          <button className="button button-secondary" disabled={importing} onClick={() => setPendingImport(null)}>{t("cancel")}</button>
+          <button className="button button-primary" disabled={importing} onClick={confirmPortableImport}>{t("confirmImport")}</button>
         </div>
-      )}
-
-      {notice && <div className="toast" role="status">{notice}<button onClick={() => setNotice("")} aria-label="Dismiss"><X size={16} /></button></div>}
-    </main>
+      </Modal>}
+      {correctingBatch && <Modal title={t("correctPurchasePrice")} onClose={() => setCorrectingBatchId("")}>
+        <p className="help-text">{correctingBatch.agentId} · {correctingBatch.date} · {correctingBatch.quantity} {t("ticketsLabel")}</p>
+        <p className="help-text">{t("correctionExplanation")}</p>
+        <form className="stack-form" onSubmit={saveBatchCorrection}>
+          <AmountField label={t("purchasePrice")} name="purchasePrice" value={correctionPrice} onChange={setCorrectionPrice} />
+          <ModalActions onCancel={() => setCorrectingBatchId("")} cancel={t("cancel")} save={t("savePurchasePrice")} />
+        </form>
+      </Modal>}
+      {notice && <div className="toast" role="status">{t(notice)}<button aria-label={t("close")} onClick={() => setNotice("")}><X size={16} /></button></div>}
+    </div>
   );
 }
 
-function MetricCard({ title, value, caption, icon: Icon, color }: { title: string; value: string; caption: string; icon: typeof Ticket; color: string }) {
-  return <article className="metric-card"><div className="metric-top"><span>{title}</span><div className={`metric-icon metric-${color}`}><Icon size={18} strokeWidth={1.9} /></div></div><strong className="metric-value">{value}</strong><span className="metric-caption">{caption}</span></article>;
+function formatInputCents(cents: number) {
+  return (cents / 100).toFixed(2);
 }
 
-function ReportValue({ label, value, emphasis = false }: { label: string; value: number; emphasis?: boolean }) {
-  return <div className={`report-value ${emphasis ? "report-value-emphasis" : ""}`}><span>{label}</span><strong>{formatLkr(value)}</strong></div>;
+function DataSummary({ check, label }: { check: DataCheck; label: (key: string) => string }) {
+  return <div className="data-summary">
+    <span>{label("sellers")}: <strong>{check.sellers}</strong></span>
+    <span>{label("salesRecords")}: <strong>{check.sales}</strong></span>
+    <span>{label("sellerTransactions")}: <strong>{check.sellerTransactions}</strong></span>
+    <span>{label("supplierTransactions")}: <strong>{check.supplierTransactions}</strong></span>
+    <span>{label("ticketsReceived")}: <strong>{check.ticketsReceived}</strong></span>
+    {check.issues.length === 0 ? <span>{label("noRecordIssues")}</span> : <ul>{check.issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>}
+  </div>;
 }
 
-function PageSection({ eyebrow, title, subtitle, action, children }: { eyebrow: string; title: string; subtitle: string; action?: React.ReactNode; children: React.ReactNode }) {
-  return <><div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> {eyebrow}</div><h1>{title}<span className="heading-period">.</span></h1><p className="page-subtitle">{subtitle}</p></div>{action}</div>{children}</>;
+function SalesChart({ days, measure }: { days: SalesTrendDay[]; measure: "tickets" | "sales" }) {
+  const values = days.map((day) => measure === "tickets" ? day.tickets : day.salesCents);
+  const maximum = Math.max(1, ...values);
+  return <div className="chart-scroll"><div className="sales-chart">
+    {days.map((day, index) => {
+      const value = measure === "tickets" ? String(day.tickets) : moneyText(day.salesCents);
+      return <div className="chart-column" key={day.date} aria-label={`${day.date}: ${value}`}>
+        <span className="chart-value">{value}</span>
+        <div className="chart-track"><div className="chart-bar" style={{ height: `${values[index] / maximum * 100}%` }} /></div>
+        <span className="chart-date">{day.date.slice(5)}</span>
+      </div>;
+    })}
+  </div></div>;
 }
 
-function EmptyState({ icon: Icon, title, detail, action, onAction }: { icon: typeof Ticket; title: string; detail: string; action: string; onAction: () => void }) {
-  return <div className="empty-state"><div className="empty-icon"><Icon size={22} /></div><strong>{title}</strong><p>{detail}</p><button className="text-link" onClick={onAction}>{action} <ArrowUpRight size={14} /></button></div>;
+function Metric({ title, value, detail }: { title: string; value: string | number; detail?: string }) {
+  return <article className="metric-card"><span>{title}</span><strong>{value}</strong>{detail && <small>{detail}</small>}</article>;
 }
 
-function SalesTable({ data, sales, language, compact = false }: { data: AppData; sales: Sale[]; language: Language; compact?: boolean }) {
-  const dateLocale = language === "si" ? "si-LK" : "en-LK";
-  return <div className={`table-scroll ${compact ? "recent-sales-scroll" : ""}`}><table className={`data-table ${compact ? "recent-sales-table" : ""}`}><thead><tr><th>{tx(language, "Customer")}</th><th>{tx(language, "Lottery / draw")}</th><th>{tx(language, "Tickets")}</th><th>{tx(language, "Sale total")}</th>{!compact && <th>{tx(language, "Payment")}</th>}<th>{tx(language, "Status")}</th></tr></thead><tbody>
-    {sales.map((sale) => {
-      const customer = data.customers.find((item) => item.id === sale.customerId);
-      const due = saleOutstandingCents(sale, data.payments);
-      const totalPaid = sale.totalCents - due;
-      return <tr key={sale.id}><td><strong>{customer?.name ?? tx(language, "Customer")}</strong><small>{new Date(sale.createdAt).toLocaleString(dateLocale, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</small></td><td><span className={`lottery-tag lottery-${sale.lottery.toLowerCase()}`}>{sale.lottery}</span><small>{new Date(`${sale.drawDate}T00:00:00`).toLocaleDateString(dateLocale, { day: "numeric", month: "short", year: "numeric" })}</small></td><td>{sale.quantity}</td><td className="money-cell">{formatLkr(sale.totalCents)}</td>{!compact && <td className="money-cell">{formatLkr(totalPaid)}</td>}<td><span className={`status-pill ${due ? "status-credit" : "status-paid"}`}>{due ? `${formatLkr(due)} ${tx(language, "due")}` : tx(language, "Paid")}</span></td></tr>;
+function PanelHeading({ title, subtitle }: { title: string; subtitle?: string }) {
+  return <div className="panel-heading"><h2>{title}</h2>{subtitle && <p>{subtitle}</p>}</div>;
+}
+
+function Empty({ text: value }: { text: string }) {
+  return <div className="empty-state">{value}</div>;
+}
+
+function PriceField({
+  label,
+  settingsPrice,
+  entry,
+  otherLabel,
+  onPriceChange,
+}: {
+  label: string;
+  settingsPrice: number;
+  entry?: SellerTransaction;
+  otherLabel: string;
+  onPriceChange?: (price: number) => void;
+}) {
+  const initialPrice = entry?.ticketPriceCents ?? settingsPrice;
+  const [preset, setPreset] = useState(
+    initialPrice === 4000 ? "4000" : initialPrice === 10000 ? "10000" : "custom",
+  );
+  const custom = preset === "custom";
+  return (
+    <Field label={label}>
+      <select value={preset} onChange={(event) => {
+        const nextPreset = event.target.value;
+        setPreset(nextPreset);
+        onPriceChange?.(nextPreset === "4000" ? 4000 : nextPreset === "10000" ? 10000 : initialPrice);
+      }}>
+        <option value="4000">Rs. 40</option>
+        <option value="10000">Rs. 100</option>
+        <option value="custom">{otherLabel}</option>
+      </select>
+      {custom
+        ? <input name="price" type="number" min="0.01" step="0.01" required placeholder="Rs." defaultValue={formatInputCents(initialPrice)} onChange={(event) => {
+          const parsed = parseLkrToCents(event.target.value);
+          if (parsed !== null) onPriceChange?.(parsed);
+        }} />
+        : <input name="price" type="hidden" value={preset === "4000" ? "40" : preset === "10000" ? "100" : formatInputCents(settingsPrice)} readOnly />}
+    </Field>
+  );
+}
+
+function entryTypeLabel(entry: SellerTransaction, t: (key: string) => string) {
+  if (entry.kind === "sale") return t("ticketSale");
+  if (entry.kind === "payment") return t("cashPayment");
+  return t("startingBalance");
+}
+
+function TransactionsTable({
+  entries,
+  sellers,
+  language,
+  onEdit,
+  onDelete,
+  onSeller,
+}: {
+  entries: SellerTransaction[];
+  sellers: AppData["sellers"];
+  language: Language;
+  onEdit: (entry: SellerTransaction) => void;
+  onDelete: (id: string) => void;
+  onSeller: (id: string) => void;
+}) {
+  const t = (key: string) => text(language, key);
+  if (!entries.length) return <Empty text={t("noTransactionsToday")} />;
+  return <div className="table-wrap"><table className="data-table"><thead><tr><th>{t("seller")}</th><th>{t("agent")}</th><th>{t("quantity")}</th><th className="money">{t("netBill")}</th><th className="money">{t("cashPaid")}</th><th>{t("type")}</th><th /></tr></thead><tbody>
+    {entries.map((entry) => {
+      const seller = sellers.find((item) => item.id === entry.sellerId);
+      return <tr key={entry.id}><td>{seller ? <button className="link-button" onClick={() => onSeller(seller.id)}>{seller.name}</button> : t("cashSaleLabel")}</td><td>{entry.agentId ?? (entry.kind === "sale" ? t("sharedStock") : "—")}</td><td>{entry.quantity || "—"}</td><td className="money">{moneyText(entry.netBillCents)}</td><td className="money">{moneyText(entry.cashReceivedCents)}</td><td>{entryTypeLabel(entry, t)}</td><td className="row-actions">{entry.kind === "sale" && <button className="icon-button" aria-label={t("editEntry")} onClick={() => onEdit(entry)}><Settings size={16} /></button>}<button className="icon-button danger" aria-label={t("deleteEntry")} onClick={() => onDelete(entry.id)}><Trash2 size={16} /></button></td></tr>;
     })}
   </tbody></table></div>;
 }
 
-function PurchasesTable({ data }: { data: AppData }) {
-  return <div className="table-scroll"><table className="data-table"><thead><tr><th>Supplier</th><th>Lottery / draw</th><th>Serial range</th><th>Received</th><th>Returned</th><th>On hand</th><th>Unit cost</th></tr></thead><tbody>
-    {[...data.purchases].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((purchase) => {
-      const returned = data.returns.filter((ticketReturn) => ticketReturn.purchaseId === purchase.id).reduce((total, ticketReturn) => total + ticketReturn.quantity, 0);
-      const onHand = availableForPurchase(data, purchase);
-      return <tr key={purchase.id}><td><strong>{purchase.supplier}</strong><small>{new Date(purchase.createdAt).toLocaleDateString("en-LK")}</small></td><td><span className={`lottery-tag lottery-${purchase.lottery.toLowerCase()}`}>{purchase.lottery}</span><small>{new Date(`${purchase.drawDate}T00:00:00`).toLocaleDateString("en-LK", { day: "numeric", month: "short" })}</small></td><td>{purchase.serialStart || "—"}{purchase.serialEnd && purchase.serialEnd !== purchase.serialStart ? ` – ${purchase.serialEnd}` : ""}</td><td>{purchase.quantity}</td><td>{returned}</td><td><strong>{onHand}</strong></td><td>{purchase.unitCostCents === null ? "Not set" : formatLkr(purchase.unitCostCents)}</td></tr>;
-    })}
+function SupplierTable({ entries, language, canCorrect, onCorrect }: {
+  entries: SupplierTransaction[]; language: Language;
+  canCorrect: (id: string) => boolean; onCorrect: (id: string) => void;
+}) {
+  const t = (key: string) => text(language, key);
+  if (!entries.length) return <Empty text={t("noAgentEntries")} />;
+  return <div className="table-wrap"><table className="data-table"><thead><tr><th>{t("date")}</th><th>{t("type")}</th><th>{t("quantity")}</th><th className="money">{t("grossValue")}</th><th className="money">{t("netPayable")}</th><th className="money">{t("amountReceived")}</th><th /></tr></thead><tbody>
+    {entries.map((entry) => <tr key={entry.id}><td>{entry.date}</td><td>{entry.kind === "tickets" ? t("ticketsReceived") : entry.kind === "payment" ? t("paymentsMade") : t("openingPayable")}</td><td>{entry.quantity || "—"}</td><td className="money">{moneyText(entry.grossValueCents)}</td><td className="money">{moneyText(entry.netPayableCents)}</td><td className="money">{moneyText(entry.amountPaidCents)}</td><td>{entry.kind === "tickets" && canCorrect(entry.id) && <button className="text-button" onClick={() => onCorrect(entry.id)}>{t("correctPurchasePrice")}</button>}</td></tr>)}
   </tbody></table></div>;
 }
 
-function FormFooter({ onCancel }: { onCancel: () => void }) {
-  return <div className="form-footer"><button type="button" className={buttonClass("quiet")} onClick={onCancel}>Cancel</button><button type="submit" className={buttonClass("primary")}>Save record</button></div>;
+function ReportGrid({ items }: { items: Array<[string, string | number]> }) {
+  return <div className="report-grid">{items.map(([label, value]) => <div key={label} className="report-item"><span>{label}</span><strong>{value}</strong></div>)}</div>;
 }
 
-function SaleForm({ data, selectedCustomer, onSubmit, onCancel }: { data: AppData; selectedCustomer: string; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void }) {
-  const [lottery, setLottery] = useState<LotteryCode>("NLB");
-  const [quantity, setQuantity] = useState("1");
-  const [mode, setMode] = useState("paid");
-  const customer = data.customers.find((item) => item.id === selectedCustomer);
-  const [drawDate, setDrawDate] = useState(todayString());
-  const stock = inventorySummary(data.purchases, data.sales, data.returns, lottery, drawDate).closing;
-  const total = data.settings.prices[lottery] * (Number(quantity) || 0);
-  return <form className="entry-form" onSubmit={onSubmit}>
-    <label className="field"><span>Customer name</span><input name="customerName" list="customer-options" placeholder="Type or choose a customer" defaultValue={customer?.name} autoFocus required /><datalist id="customer-options">{data.customers.map((customer) => <option key={customer.id} value={customer.name} />)}</datalist></label>
-    <label className="field"><span>Phone <small>Optional</small></span><input name="phone" inputMode="tel" placeholder="07X XXX XXXX" defaultValue={customer?.phone} /></label>
-    <div className="field-row"><label className="field"><span>Lottery</span><select name="lottery" value={lottery} onChange={(event) => setLottery(event.target.value as LotteryCode)}><option value="NLB">NLB</option><option value="DLB">DLB</option></select></label><label className="field"><span>Draw date</span><input name="drawDate" type="date" value={drawDate} onChange={(event) => setDrawDate(event.target.value)} required /></label></div>
-    <div className="field-row"><label className="field"><span>Number of tickets</span><input name="quantity" type="number" min="1" step="1" value={quantity} onChange={(event) => setQuantity(event.target.value)} required /></label><div className="stock-hint"><Ticket size={16} /><span>{stock} in stock for this draw</span></div></div>
-    <div className="sale-total"><span>{quantity || 0} × {formatLkr(data.settings.prices[lottery])}</span><strong>{formatLkr(total)}</strong></div>
-    <fieldset className="payment-choice"><legend>Payment</legend><div className="choice-grid"><label className={mode === "paid" ? "choice-selected" : ""}><input type="radio" name="paymentMode" value="paid" checked={mode === "paid"} onChange={() => setMode("paid")} /><span>Paid now</span></label><label className={mode === "partial" ? "choice-selected" : ""}><input type="radio" name="paymentMode" value="partial" checked={mode === "partial"} onChange={() => setMode("partial")} /><span>Part paid</span></label><label className={mode === "credit" ? "choice-selected" : ""}><input type="radio" name="paymentMode" value="credit" checked={mode === "credit"} onChange={() => setMode("credit")} /><span>Credit</span></label></div></fieldset>
-    {mode === "partial" && <label className="field"><span>Paid now <small>LKR</small></span><div className="amount-field"><b>LKR</b><input name="paidNow" inputMode="decimal" placeholder="0.00" required /></div></label>}
-    <div className="form-hint"><CreditCard size={15} /> Unpaid amounts are added to the customer balance.</div>
-    <FormFooter onCancel={onCancel} />
-  </form>;
+function Modal({ title, children, onClose }: { title: string; children: ReactNode; onClose: () => void }) {
+  return <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="modal-card" role="dialog" aria-modal="true" aria-label={title}><header><h2>{title}</h2><button className="icon-button" aria-label="Close" onClick={onClose}><X size={20} /></button></header>{children}</section></div>;
 }
 
-function PurchaseForm({ data, onSubmit, onCancel }: { data: AppData; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void }) {
-  return <form className="entry-form" onSubmit={onSubmit}>
-    <label className="field"><span>Supplier / higher agent</span><input name="supplier" list="supplier-options" placeholder="Supplier name" autoFocus required /><datalist id="supplier-options">{data.settings.suppliers.map((supplier) => <option key={supplier} value={supplier} />)}</datalist></label>
-    <div className="field-row"><label className="field"><span>Lottery</span><select name="lottery"><option value="NLB">NLB</option><option value="DLB">DLB</option></select></label><label className="field"><span>Draw date</span><input name="drawDate" type="date" defaultValue={todayString()} required /></label></div>
-    <label className="field"><span>Quantity received</span><input name="quantity" type="number" min="1" step="1" placeholder="Number of tickets" required /></label>
-    <div className="field-row"><label className="field"><span>First serial <small>Optional</small></span><input name="serialStart" placeholder="Serial number" /></label><label className="field"><span>Last serial <small>Optional</small></span><input name="serialEnd" placeholder="Serial number" /></label></div>
-    <label className="field"><span>Actual unit cost <small>LKR per ticket</small></span><div className="amount-field"><b>LKR</b><input name="unitCost" inputMode="decimal" placeholder="Enter from supplier bill" required /></div></label>
-    <div className="form-hint"><CircleHelp size={15} /> Record the cost shown on the bill. This value is never pre-filled.</div>
-    <FormFooter onCancel={onCancel} />
-  </form>;
+function ModalActions({ onCancel, cancel, save }: { onCancel: () => void; cancel: string; save: string }) {
+  return <div className="form-actions"><button className="button button-secondary" type="button" onClick={onCancel}>{cancel}</button><button className="button button-primary" type="submit">{save}</button></div>;
 }
 
-function ReturnForm({ data, onSubmit, onCancel }: { data: AppData; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void }) {
-  const available = data.purchases.filter((purchase) => availableForPurchase(data, purchase) > 0);
-  return <form className="entry-form" onSubmit={onSubmit}>
-    {available.length === 0 ? <div className="form-empty">There are no unaccounted tickets available to return.</div> : <>
-      <label className="field"><span>Delivery to return from</span><select name="purchaseId" required defaultValue=""><option value="" disabled>Select a supplier delivery</option>{available.map((purchase) => <option key={purchase.id} value={purchase.id}>{purchase.supplier} · {purchase.lottery} · {purchase.drawDate} · {availableForPurchase(data, purchase)} left</option>)}</select></label>
-      <label className="field"><span>Quantity returned</span><input name="quantity" type="number" min="1" step="1" placeholder="Number of tickets" required /></label>
-      <label className="field"><span>Serials returned <small>Optional</small></span><input name="serials" placeholder="Serials or range" /></label>
-      <label className="field"><span>Received by</span><input name="receivedBy" placeholder="Name of receiving supplier/person" required /></label>
-      <div className="form-hint warning-hint"><Clock3 size={15} /> Confirm the supplier's return cutoff first. If none is set, you will be asked to confirm before saving.</div>
-    </>}
-    <FormFooter onCancel={onCancel} />
-  </form>;
-}
-
-function PaymentForm({ data, selectedCustomer, onSubmit, onCancel }: { data: AppData; selectedCustomer: string; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void }) {
-  return <form className="entry-form" onSubmit={onSubmit}>
-    <label className="field"><span>Customer</span><select name="customerId" defaultValue={selectedCustomer} required><option value="" disabled>Select a customer</option>{data.customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name} · {formatLkr(balanceFor(data, customer.id))}</option>)}</select></label>
-    <label className="field"><span>Amount received <small>LKR</small></span><div className="amount-field"><b>LKR</b><input name="amount" inputMode="decimal" placeholder="0.00" autoFocus required /></div></label>
-    <div className="form-hint"><ArrowDownLeft size={15} /> Payment is applied to the oldest outstanding sale first. Any excess remains as customer credit.</div>
-    <FormFooter onCancel={onCancel} />
-  </form>;
-}
-
-function CustomerForm({ onSubmit, onCancel }: { onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void }) {
-  return <form className="entry-form" onSubmit={onSubmit}>
-    <label className="field"><span>Customer name</span><input name="name" placeholder="Full name" autoFocus required /></label>
-    <label className="field"><span>Phone <small>Optional</small></span><input name="phone" inputMode="tel" placeholder="07X XXX XXXX" /></label>
-    <label className="field"><span>Credit limit <small>Optional · LKR</small></span><div className="amount-field"><b>LKR</b><input name="creditLimit" inputMode="decimal" placeholder="Leave blank for no limit" /></div></label>
-    <label className="field"><span>Customer-specific commission <small>Optional · LKR per ticket</small></span><div className="amount-field"><b>LKR</b><input name="commission" inputMode="decimal" placeholder="Leave blank until confirmed" /></div></label>
-    <div className="field-row"><label className="field"><span>Opening balance <small>Optional · LKR</small></span><div className="amount-field"><b>LKR</b><input name="openingBalance" inputMode="decimal" placeholder="0.00" /></div></label><label className="field"><span>Balance direction</span><select name="openingDirection"><option value="owes">Customer owes</option><option value="credit">Customer credit</option></select></label></div>
-    <div className="form-hint"><BookOpen size={15} /> Opening balances are recorded as ledger entries, not typed over later.</div>
-    <FormFooter onCancel={onCancel} />
-  </form>;
-}
-
-function WinningTicketForm({ data, onSubmit, onCancel }: { data: AppData; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void }) {
-  return <form className="entry-form" onSubmit={onSubmit}>
-    {data.settings.maxPrizeCents === null && <div className="form-hint warning-hint"><CircleHelp size={15} /> Configure the maximum accepted prize in Settings first.</div>}
-    <div className="field-row"><label className="field"><span>Lottery</span><select name="lottery"><option value="NLB">NLB</option><option value="DLB">DLB</option></select></label><label className="field"><span>Draw number</span><input name="drawNumber" placeholder="Draw identifier" required /></label></div>
-    <label className="field"><span>Ticket serial</span><input name="serial" placeholder="Serial printed on ticket" required /></label>
-    <label className="field"><span>Prize amount <small>LKR</small></span><div className="amount-field"><b>LKR</b><input name="prize" inputMode="decimal" placeholder="Confirmed prize amount" required /></div></label>
-    <label className="field"><span>Customer</span><select name="customerId" defaultValue="" required><option value="" disabled>Select the customer who gave you the ticket</option>{data.customers.map((customer) => <option key={customer.id} value={customer.id}>{customer.name}</option>)}</select></label>
-    <div className="form-hint"><Ticket size={15} /> Duplicate lottery + draw + serial combinations are blocked. Above-limit prizes are referred to the board and do not create customer credit.</div>
-    <FormFooter onCancel={onCancel} />
-  </form>;
-}
-
-function HandoverForm({ data, ticketId, onSubmit, onCancel }: { data: AppData; ticketId: string; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void }) {
-  const ticket = data.winningTickets.find((item) => item.id === ticketId);
-  return <form className="entry-form" onSubmit={onSubmit}>
-    <label className="field"><span>Winning ticket</span><select name="ticketId" defaultValue={ticketId} required><option value="" disabled>Select a ticket</option>{data.winningTickets.filter((item) => item.status === "received").map((item) => <option key={item.id} value={item.id}>{item.lottery} · {item.drawNumber} · {item.serial} · {formatLkr(item.prizeCents)}</option>)}</select></label>
-    {ticket && <div className="sale-total"><span>{ticket.lottery} · serial {ticket.serial}</span><strong>{formatLkr(ticket.prizeCents)}</strong></div>}
-    <label className="field"><span>Supplier receiving ticket</span><select name="supplierId" defaultValue="" required><option value="" disabled>Choose supplier</option>{data.settings.suppliers.map((supplier) => <option key={supplier} value={supplier}>{supplier}</option>)}</select></label>
-    <label className="field"><span>Supplier representative / signature confirmation</span><input name="receivedBy" placeholder="Name confirming receipt" required /></label>
-    <label className="field"><span>Receipt reference <small>Optional</small></span><input name="receiptReference" placeholder="Leave blank to generate a receipt number" /></label>
-    <div className="form-hint"><BookOpen size={15} /> Keep the supplier's signed receipt or photo with this reference. This ticket remains pending until credit is confirmed.</div>
-    <FormFooter onCancel={onCancel} />
-  </form>;
-}
-
-function SupplierOpeningForm({ data, selectedSupplier, onSubmit, onCancel }: { data: AppData; selectedSupplier: string; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void }) {
-  return <form className="entry-form" onSubmit={onSubmit}>
-    <label className="field"><span>Supplier</span><select name="supplierId" defaultValue={selectedSupplier || data.settings.suppliers[0] || ""} required><option value="" disabled>Choose supplier</option>{data.settings.suppliers.map((supplier) => <option key={supplier} value={supplier}>{supplier}</option>)}</select></label>
-    <label className="field"><span>Agreed opening balance <small>LKR</small></span><div className="amount-field"><b>LKR</b><input name="amount" inputMode="decimal" placeholder="Amount agreed with supplier" required /></div></label>
-    <label className="field"><span>Balance direction</span><select name="direction"><option value="we_owe">We owe the supplier</option><option value="they_owe">Supplier owes us</option></select></label>
-    <div className="form-hint"><BookOpen size={15} /> Opening balances are added to the supplier ledger and are not overwritten by later transactions.</div>
-    <FormFooter onCancel={onCancel} />
-  </form>;
-}
-
-function SupplierPaymentForm({ data, selectedSupplier, onSubmit, onCancel }: { data: AppData; selectedSupplier: string; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void }) {
-  return <form className="entry-form" onSubmit={onSubmit}>
-    <label className="field"><span>Supplier</span><select name="supplierId" defaultValue={selectedSupplier || data.settings.suppliers[0] || ""} required><option value="" disabled>Choose supplier</option>{data.settings.suppliers.map((supplier) => <option key={supplier} value={supplier}>{supplier}</option>)}</select></label>
-    <label className="field"><span>Cash paid <small>LKR</small></span><div className="amount-field"><b>LKR</b><input name="amount" inputMode="decimal" placeholder="Amount handed over" required /></div></label>
-    <label className="field"><span>Receipt / note <small>Optional</small></span><input name="note" placeholder="Receipt number or payment note" /></label>
-    <div className="form-hint"><Banknote size={15} /> Cash is removed from expected cash and from this supplier's balance once.</div>
-    <FormFooter onCancel={onCancel} />
-  </form>;
-}
-
-function DepositForm({ data, onSubmit, onCancel }: { data: AppData; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void }) {
-  return <form className="entry-form" onSubmit={onSubmit}>
-    {data.settings.bankAccounts.length === 0 && <div className="form-hint warning-hint"><CircleHelp size={15} /> Add a bank account in Settings before recording a deposit.</div>}
-    <label className="field"><span>Bank account</span><select name="bankAccount" defaultValue="" required><option value="" disabled>Choose bank account</option>{data.settings.bankAccounts.map((account) => <option key={account} value={account}>{account}</option>)}</select></label>
-    <label className="field"><span>Deposit amount <small>LKR</small></span><div className="amount-field"><b>LKR</b><input name="amount" inputMode="decimal" placeholder="Amount deposited" required /></div></label>
-    <label className="field"><span>Supplier this deposit pays <small>Optional</small></span><select name="supplierId" defaultValue=""><option value="">Own account / no supplier payment</option>{data.settings.suppliers.map((supplier) => <option key={supplier} value={supplier}>{supplier}</option>)}</select></label>
-    <label className="field"><span>Slip reference <small>Optional</small></span><input name="slipReference" placeholder="Bank slip number" /></label>
-    <div className="form-hint"><Landmark size={15} /> A linked deposit reduces cash and the selected supplier balance once. It is not entered again as a separate payment.</div>
-    <FormFooter onCancel={onCancel} />
-  </form>;
-}
-
-function ExpenseForm({ onSubmit, onCancel }: { onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void }) {
-  return <form className="entry-form" onSubmit={onSubmit}>
-    <label className="field"><span>Expense category</span><select name="category">{EXPENSE_CATEGORIES.map((category) => <option key={category} value={category}>{category}</option>)}</select></label>
-    <label className="field"><span>Cash amount <small>LKR</small></span><div className="amount-field"><b>LKR</b><input name="amount" inputMode="decimal" placeholder="Amount paid" required /></div></label>
-    <div className="form-hint"><Wallet size={15} /> Expenses reduce the expected cash balance for today.</div>
-    <FormFooter onCancel={onCancel} />
-  </form>;
-}

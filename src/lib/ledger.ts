@@ -1,396 +1,267 @@
-export type LotteryCode = "NLB" | "DLB";
+export type SupplierId = "NLB" | "DLB";
+export type LotteryCode = SupplierId;
 
-export interface Purchase {
+export interface Seller {
   id: string;
-  supplier: string;
-  lottery: LotteryCode;
-  drawDate: string;
+  name: string;
+  phone: string;
+  defaultCommissionCents: number | null;
+  createdAt: string;
+}
+export interface TicketAllocation {
+  supplierTransactionId: string;
   quantity: number;
-  unitCostCents: number | null;
-  serialStart: string;
-  serialEnd: string;
-  createdAt: string;
 }
 
-export interface Sale {
+export interface SellerTransaction {
   id: string;
-  customerId: string;
-  lottery: LotteryCode;
-  drawDate: string;
+  kind: "sale" | "payment" | "opening";
+  sellerId: string | null;
+  date: string;
+  agentId: SupplierId | null;
+  ticketPriceCents: number | null;
   quantity: number;
-  totalCents: number;
-  paidCents: number;
-  commissionCents?: number;
-  createdAt: string;
-  allocations: Array<{ purchaseId: string; quantity: number }>;
-}
-
-export interface TicketReturn {
-  id: string;
-  purchaseId: string;
-  quantity: number;
-  serials: string;
-  receivedBy: string;
-  createdAt: string;
-}
-
-export interface CustomerPayment {
-  id: string;
-  customerId: string;
-  amountCents: number;
-  allocations: Array<{ saleId: string; amountCents: number }>;
-  creditCents: number;
-  createdAt: string;
-}
-
-export type WinningTicketStatus =
-  | "received"
-  | "handed_to_supplier"
-  | "handed_to_board"
-  | "credited"
-  | "reimbursed"
-  | "rejected"
-  | "referred_to_board";
-
-export interface WinningTicket {
-  id: string;
-  lottery: LotteryCode;
-  drawNumber: string;
-  serial: string;
-  prizeCents: number;
-  customerId: string;
-  status: WinningTicketStatus;
-  supplierId: string | null;
-  createdAt: string;
-  handedOverAt: string | null;
-  receivedBy: string | null;
-  receiptReference: string | null;
-}
-
-export interface SupplierOpeningBalance {
-  id: string;
-  supplierId: string;
-  amountCents: number;
-  createdAt: string;
-}
-
-export interface SupplierPayment {
-  id: string;
-  supplierId: string;
-  amountCents: number;
-  method: "cash";
-  createdAt: string;
+  grossValueCents: number;
+  netBillCents: number;
+  sellerCommissionPerTicketCents: number;
+  commissionEarnedCents: number;
+  /** Present on pooled sales recorded using an explicit lending price. */
+  lendingPriceCents?: number;
+  purchaseCostCents?: number;
+  sellerDiscountCents?: number;
+  cashReceivedCents: number;
+  allocations: TicketAllocation[];
   note: string;
-}
-
-export interface BankDeposit {
-  id: string;
-  bankAccount: string;
-  amountCents: number;
-  supplierId: string | null;
-  createdAt: string;
-  slipReference: string;
-}
-
-export interface CashExpense {
-  id: string;
-  amountCents: number;
-  category: string;
   createdAt: string;
 }
 
-export interface DayClose {
+export interface SupplierTransaction {
   id: string;
+  kind: "tickets" | "payment" | "opening";
+  agentId: SupplierId;
   date: string;
-  openingCashCents: number;
-  expectedCashCents: number;
-  countedCashCents: number;
-  varianceNote: string;
+  ticketPriceCents: number | null;
+  quantity: number;
+  commissionPerTicketCents: number;
+  grossValueCents: number;
+  netPayableCents: number;
+  amountPaidCents: number;
+  note: string;
   createdAt: string;
 }
 
-export interface DayStatusEvent {
-  id: string;
-  date: string;
-  status: "closed" | "reopened";
-  reason: string;
-  createdAt: string;
+export interface AppSettings {
+  defaultTicketPriceCents: number;
+  defaultSupplierCommissionCents: Record<SupplierId, number | null>;
+  defaultSellerCommissionCents: number | null;
+  defaultLendingPriceCents?: number;
+  defaultPurchasePriceCents?: number;
+  pricingDefaultsVersion?: 2;
+}
+
+export interface AppData {
+  schemaVersion: 2;
+  sellers: Seller[];
+  sellerTransactions: SellerTransaction[];
+  supplierTransactions: SupplierTransaction[];
+  settings: AppSettings;
+  legacyArchive: unknown | null;
+}
+
+export interface SellerLedgerRow {
+  transaction: SellerTransaction;
+  runningBalanceCents: number;
+}
+
+export interface TicketAllocationResult {
+  allocations: TicketAllocation[];
+  commissionEarnedCents: number;
+}
+
+export interface DailyTotals {
+  ticketsSoldByAgent: Record<SupplierId, number>;
+  ticketsSold: number;
+  grossSalesCents: number;
+  netBillsCents: number;
+  cashCollectedCents: number;
+  creditGivenCents: number;
+  dueAddedCents: number;
+  dueReducedCents: number;
+  commissionEarnedCents: number;
+  sellerCommissionCents: number;
+  netProfitCents: number;
+}
+
+export const DEFAULT_TICKET_PRICE_CENTS = 4_000;
+export const DEFAULT_PURCHASE_PRICE_CENTS = 3_150;
+export const DEFAULT_LENDING_PRICE_CENTS = 3_250;
+
+export function createEmptyAppData(): AppData {
+  return {
+    schemaVersion: 2,
+    sellers: [],
+    sellerTransactions: [],
+    supplierTransactions: [],
+    settings: {
+      defaultTicketPriceCents: DEFAULT_TICKET_PRICE_CENTS,
+      defaultSupplierCommissionCents: { NLB: null, DLB: null },
+      defaultSellerCommissionCents: null,
+      defaultLendingPriceCents: DEFAULT_LENDING_PRICE_CENTS,
+      defaultPurchasePriceCents: DEFAULT_PURCHASE_PRICE_CENTS,
+      pricingDefaultsVersion: 2,
+    },
+    legacyArchive: null,
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isSafeNonNegativeInteger(value: unknown): value is number {
+  return Number.isSafeInteger(value) && typeof value === "number" && value >= 0;
+}
+
+function isNonNegativeIntegerOrNull(value: unknown): value is number | null {
+  return value === null || isSafeNonNegativeInteger(value);
+}
+
+function isSeller(value: unknown): value is Seller {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.name === "string" &&
+    typeof value.phone === "string" &&
+    isNonNegativeIntegerOrNull(value.defaultCommissionCents) &&
+    typeof value.createdAt === "string"
+  );
+}
+
+function isSellerTransaction(value: unknown): value is SellerTransaction {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    (value.kind === "sale" || value.kind === "payment" || value.kind === "opening") &&
+    (typeof value.sellerId === "string" || value.sellerId === null) &&
+    typeof value.date === "string" &&
+    isValidDateKey(value.date) &&
+    (value.agentId === "NLB" || value.agentId === "DLB" || value.agentId === null) &&
+    (isNonNegativeIntegerOrNull(value.ticketPriceCents)) &&
+    isSafeNonNegativeInteger(value.quantity) &&
+    isSafeNonNegativeInteger(value.grossValueCents) &&
+    isSafeNonNegativeInteger(value.netBillCents) &&
+    isSafeNonNegativeInteger(value.sellerCommissionPerTicketCents) &&
+    isSafeNonNegativeInteger(value.commissionEarnedCents) &&
+    (value.lendingPriceCents === undefined || isSafeNonNegativeInteger(value.lendingPriceCents)) &&
+    (value.purchaseCostCents === undefined || isSafeNonNegativeInteger(value.purchaseCostCents)) &&
+    (value.sellerDiscountCents === undefined || Number.isSafeInteger(value.sellerDiscountCents)) &&
+    isSafeNonNegativeInteger(value.cashReceivedCents) &&
+    Array.isArray(value.allocations) &&
+    value.allocations.every(
+      (allocation) =>
+        isRecord(allocation) &&
+        typeof allocation.supplierTransactionId === "string" &&
+        Number.isSafeInteger(allocation.quantity) &&
+        typeof allocation.quantity === "number" &&
+        allocation.quantity > 0,
+    ) &&
+    typeof value.note === "string" &&
+    typeof value.createdAt === "string"
+  );
+}
+
+function isSupplierTransaction(value: unknown): value is SupplierTransaction {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    (value.kind === "tickets" || value.kind === "payment" || value.kind === "opening") &&
+    (value.agentId === "NLB" || value.agentId === "DLB") &&
+    typeof value.date === "string" &&
+    isValidDateKey(value.date) &&
+    isNonNegativeIntegerOrNull(value.ticketPriceCents) &&
+    isSafeNonNegativeInteger(value.quantity) &&
+    isSafeNonNegativeInteger(value.commissionPerTicketCents) &&
+    isSafeNonNegativeInteger(value.grossValueCents) &&
+    isSafeNonNegativeInteger(value.netPayableCents) &&
+    isSafeNonNegativeInteger(value.amountPaidCents) &&
+    typeof value.note === "string" &&
+    typeof value.createdAt === "string"
+  );
+}
+
+export function normalizeAppData(value: unknown): { data: AppData; migrated: boolean } {
+  const defaults = createEmptyAppData();
+  if (
+    !isRecord(value) ||
+    value.schemaVersion !== 2 ||
+    !Array.isArray(value.sellers) ||
+    !Array.isArray(value.sellerTransactions) ||
+    !Array.isArray(value.supplierTransactions) ||
+    !isRecord(value.settings)
+  ) {
+    return {
+      data: { ...defaults, legacyArchive: value ?? null },
+      migrated: value !== null && value !== undefined,
+    };
+  }
+
+  const settings = value.settings;
+  // Update the previous built-in price pair while retaining other saved defaults.
+  const previousDefaultPrices = settings.pricingDefaultsVersion !== 2 && settings.defaultPurchasePriceCents === 3250 &&
+    settings.defaultLendingPriceCents === 3350;
+  const supplierCommission = isRecord(settings.defaultSupplierCommissionCents)
+    ? settings.defaultSupplierCommissionCents
+    : {};
+  if (
+    !value.sellers.every(isSeller) ||
+    !value.sellerTransactions.every(isSellerTransaction) ||
+    !value.supplierTransactions.every(isSupplierTransaction) ||
+    !isSafeNonNegativeInteger(settings.defaultTicketPriceCents) ||
+    settings.defaultTicketPriceCents <= 0 ||
+    !isNonNegativeIntegerOrNull(settings.defaultSellerCommissionCents) ||
+    !isNonNegativeIntegerOrNull(supplierCommission.NLB) ||
+    !isNonNegativeIntegerOrNull(supplierCommission.DLB)
+  ) {
+    return {
+      data: { ...defaults, legacyArchive: value },
+      migrated: true,
+    };
+  }
+
+  return {
+    data: {
+      schemaVersion: 2,
+      sellers: value.sellers,
+      sellerTransactions: value.sellerTransactions,
+      supplierTransactions: value.supplierTransactions,
+      settings: {
+        defaultTicketPriceCents: settings.defaultTicketPriceCents,
+        defaultSupplierCommissionCents: {
+          NLB: supplierCommission.NLB,
+          DLB: supplierCommission.DLB,
+        },
+        defaultSellerCommissionCents: settings.defaultSellerCommissionCents,
+        defaultLendingPriceCents: !previousDefaultPrices && isSafeNonNegativeInteger(settings.defaultLendingPriceCents)
+          ? settings.defaultLendingPriceCents : DEFAULT_LENDING_PRICE_CENTS,
+        defaultPurchasePriceCents: !previousDefaultPrices && isSafeNonNegativeInteger(settings.defaultPurchasePriceCents)
+          ? settings.defaultPurchasePriceCents : DEFAULT_PURCHASE_PRICE_CENTS,
+        pricingDefaultsVersion: 2,
+      },
+      legacyArchive: value.legacyArchive ?? null,
+    },
+    migrated: false,
+  };
+}
+
+export function isValidDateKey(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 export function localDateKey(value: string | Date): string {
   const date = value instanceof Date ? value : new Date(value);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
-export interface OpeningBalance {
-  id: string;
-  customerId: string;
-  amountCents: number;
-  createdAt: string;
-}
-
-export interface CustomerAccount {
-  id: string;
-  name: string;
-  phone: string;
-  creditLimitCents: number | null;
-  commissionPerTicketCents: number | null;
-}
-
-export interface InventorySummary {
-  opening: number;
-  received: number;
-  sold: number;
-  returned: number;
-  closing: number;
-}
-
-export function inventorySummary(
-  purchases: Purchase[],
-  sales: Sale[],
-  returns: TicketReturn[],
-  lottery: LotteryCode,
-  drawDate: string,
-): InventorySummary {
-  const received = purchases
-    .filter((purchase) => purchase.lottery === lottery && purchase.drawDate === drawDate)
-    .reduce((total, purchase) => total + purchase.quantity, 0);
-  const sold = sales
-    .filter((sale) => sale.lottery === lottery && sale.drawDate === drawDate)
-    .reduce((total, sale) => total + sale.quantity, 0);
-  const returned = returns
-    .filter((ticketReturn) => {
-      const purchase = purchases.find((item) => item.id === ticketReturn.purchaseId);
-      return purchase?.lottery === lottery && purchase.drawDate === drawDate;
-    })
-    .reduce((total, ticketReturn) => total + ticketReturn.quantity, 0);
-
-  return {
-    opening: 0,
-    received,
-    sold,
-    returned,
-    closing: received - sold - returned,
-  };
-}
-
-export function customerBalanceCents(
-  customerId: string,
-  sales: Sale[],
-  payments: CustomerPayment[],
-  openingBalances: OpeningBalance[],
-  winningTickets: WinningTicket[] = [],
-): number {
-  const saleBalance = sales
-    .filter((sale) => sale.customerId === customerId)
-    .reduce((total, sale) => total + sale.totalCents - sale.paidCents, 0);
-  const paymentBalance = payments
-    .filter((payment) => payment.customerId === customerId)
-    .reduce((total, payment) => total + payment.amountCents, 0);
-  const openingBalance = openingBalances
-    .filter((entry) => entry.customerId === customerId)
-    .reduce((total, entry) => total + entry.amountCents, 0);
-  const creditedPrizes = winningTickets
-    .filter(
-      (ticket) =>
-        ticket.customerId === customerId &&
-        (ticket.status === "credited" || ticket.status === "reimbursed"),
-    )
-    .reduce((total, ticket) => total + ticket.prizeCents, 0);
-
-  return openingBalance + saleBalance - paymentBalance - creditedPrizes;
-}
-
-export function supplierBalanceCents(
-  supplierId: string,
-  purchases: Purchase[],
-  returns: TicketReturn[],
-  payments: SupplierPayment[],
-  deposits: BankDeposit[],
-  openingBalances: SupplierOpeningBalance[],
-  winningTickets: WinningTicket[],
-): number {
-  const purchasedCents = purchases
-    .filter((purchase) => purchase.supplier === supplierId)
-    .reduce((total, purchase) => total + purchase.quantity * (purchase.unitCostCents ?? 0), 0);
-  const returnedCents = returns.reduce((total, ticketReturn) => {
-    const purchase = purchases.find(
-      (item) => item.id === ticketReturn.purchaseId && item.supplier === supplierId,
-    );
-    return total + (purchase ? ticketReturn.quantity * (purchase.unitCostCents ?? 0) : 0);
-  }, 0);
-  const cashPaidCents = payments
-    .filter((payment) => payment.supplierId === supplierId)
-    .reduce((total, payment) => total + payment.amountCents, 0);
-  const bankPaidCents = deposits
-    .filter((deposit) => deposit.supplierId === supplierId)
-    .reduce((total, deposit) => total + deposit.amountCents, 0);
-  const prizeCreditCents = winningTickets
-    .filter(
-      (ticket) =>
-        ticket.supplierId === supplierId &&
-        (ticket.status === "credited" || ticket.status === "reimbursed"),
-    )
-    .reduce((total, ticket) => total + ticket.prizeCents, 0);
-  const openingCents = openingBalances
-    .filter((entry) => entry.supplierId === supplierId)
-    .reduce((total, entry) => total + entry.amountCents, 0);
-
-  return openingCents + purchasedCents - returnedCents - cashPaidCents - bankPaidCents - prizeCreditCents;
-}
-
-export function dailyCashExpectedCents(
-  date: string,
-  openingCashCents: number,
-  sales: Sale[],
-  customerPayments: CustomerPayment[],
-  supplierPayments: SupplierPayment[],
-  deposits: BankDeposit[],
-  expenses: CashExpense[],
-): number {
-  const cashSalesCents = sales
-    .filter((sale) => localDateKey(sale.createdAt) === date)
-    .reduce((total, sale) => total + sale.paidCents, 0);
-  const receivedCents = customerPayments
-    .filter((payment) => localDateKey(payment.createdAt) === date)
-    .reduce((total, payment) => total + payment.amountCents, 0);
-  const supplierCashCents = supplierPayments
-    .filter((payment) => localDateKey(payment.createdAt) === date && payment.method === "cash")
-    .reduce((total, payment) => total + payment.amountCents, 0);
-  const depositedCents = deposits
-    .filter((deposit) => localDateKey(deposit.createdAt) === date)
-    .reduce((total, deposit) => total + deposit.amountCents, 0);
-  const expenseCents = expenses
-    .filter((expense) => localDateKey(expense.createdAt) === date)
-    .reduce((total, expense) => total + expense.amountCents, 0);
-
-  return openingCashCents + cashSalesCents + receivedCents - supplierCashCents - depositedCents - expenseCents;
-}
-
-export function lastDayStatus(events: DayStatusEvent[], date: string): "closed" | "reopened" | null {
-  return events
-    .filter((event) => event.date === date)
-    .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
-    .at(-1)?.status ?? null;
-}
-
-export function duplicateWinningTicket(
-  tickets: WinningTicket[],
-  lottery: LotteryCode,
-  drawNumber: string,
-  serial: string,
-): boolean {
-  return tickets.some(
-    (ticket) =>
-      ticket.lottery === lottery &&
-      ticket.drawNumber.trim().toLowerCase() === drawNumber.trim().toLowerCase() &&
-      ticket.serial.trim().toLowerCase() === serial.trim().toLowerCase(),
-  );
-}
-
-export function saleOutstandingCents(sale: Sale, payments: CustomerPayment[]): number {
-  const laterPayments = payments
-    .filter((payment) => payment.customerId === sale.customerId)
-    .reduce(
-      (total, payment) =>
-        total +
-        payment.allocations
-          .filter((allocation) => allocation.saleId === sale.id)
-          .reduce((sum, allocation) => sum + allocation.amountCents, 0),
-      0,
-    );
-  return Math.max(0, sale.totalCents - sale.paidCents - laterPayments);
-}
-
-export function allocatePaymentOldestFirst(
-  customerId: string,
-  amountCents: number,
-  sales: Sale[],
-  payments: CustomerPayment[],
-): { allocations: Array<{ saleId: string; amountCents: number }>; creditCents: number } {
-  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) {
-    throw new Error("Payment must be a positive amount in cents.");
-  }
-
-  const alreadyPaid = new Map<string, number>();
-  for (const payment of payments) {
-    if (payment.customerId !== customerId) continue;
-    for (const allocation of payment.allocations) {
-      alreadyPaid.set(
-        allocation.saleId,
-        (alreadyPaid.get(allocation.saleId) ?? 0) + allocation.amountCents,
-      );
-    }
-  }
-
-  const oldestFirst = sales
-    .filter((sale) => sale.customerId === customerId)
-    .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-  let remaining = amountCents;
-  const allocations: Array<{ saleId: string; amountCents: number }> = [];
-
-  for (const sale of oldestFirst) {
-    const outstanding = Math.max(
-      0,
-      sale.totalCents - sale.paidCents - (alreadyPaid.get(sale.id) ?? 0),
-    );
-    const allocated = Math.min(outstanding, remaining);
-    if (allocated > 0) {
-      allocations.push({ saleId: sale.id, amountCents: allocated });
-      remaining -= allocated;
-    }
-    if (remaining === 0) break;
-  }
-
-  return { allocations, creditCents: remaining };
-}
-
-export function allocateStockOldestFirst(
-  purchases: Purchase[],
-  sales: Sale[],
-  returns: TicketReturn[],
-  lottery: LotteryCode,
-  drawDate: string,
-  quantity: number,
-): Array<{ purchaseId: string; quantity: number }> {
-  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
-    throw new Error("Quantity must be a positive whole number.");
-  }
-
-  const used = new Map<string, number>();
-  for (const sale of sales) {
-    for (const allocation of sale.allocations) {
-      used.set(
-        allocation.purchaseId,
-        (used.get(allocation.purchaseId) ?? 0) + allocation.quantity,
-      );
-    }
-  }
-  for (const ticketReturn of returns) {
-    used.set(
-      ticketReturn.purchaseId,
-      (used.get(ticketReturn.purchaseId) ?? 0) + ticketReturn.quantity,
-    );
-  }
-
-  const availableLots = purchases
-    .filter((purchase) => purchase.lottery === lottery && purchase.drawDate === drawDate)
-    .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-  let remaining = quantity;
-  const allocations: Array<{ purchaseId: string; quantity: number }> = [];
-
-  for (const purchase of availableLots) {
-    const available = Math.max(0, purchase.quantity - (used.get(purchase.id) ?? 0));
-    const allocated = Math.min(available, remaining);
-    if (allocated > 0) {
-      allocations.push({ purchaseId: purchase.id, quantity: allocated });
-      remaining -= allocated;
-    }
-    if (remaining === 0) break;
-  }
-
-  if (remaining > 0) throw new Error("Not enough tickets in stock for this draw.");
-  return allocations;
 }
 
 export function parseLkrToCents(value: string): number | null {
@@ -402,8 +273,318 @@ export function parseLkrToCents(value: string): number | null {
 }
 
 export function formatLkr(cents: number): string {
-  return `LKR ${(cents / 100).toLocaleString("en-LK", {
+  return `Rs. ${(cents / 100).toLocaleString("en-LK", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;
+}
+
+export function calculateTicketBillCents(
+  quantity: number,
+  ticketPriceCents: number,
+  commissionPerTicketCents: number,
+): number {
+  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+    throw new Error("Quantity must be a positive whole number.");
+  }
+  if (
+    !isSafeNonNegativeInteger(ticketPriceCents) ||
+    !isSafeNonNegativeInteger(commissionPerTicketCents) ||
+    commissionPerTicketCents > ticketPriceCents
+  ) {
+    throw new Error("Ticket price and commission are invalid.");
+  }
+  const total = quantity * (ticketPriceCents - commissionPerTicketCents);
+  if (!Number.isSafeInteger(total)) throw new Error("Ticket total is too large.");
+  return total;
+}
+
+export function getSellerBalanceCents(
+  sellerId: string,
+  transactions: SellerTransaction[],
+  throughDate?: string,
+): number {
+  return transactions
+    .filter(
+      (transaction) =>
+        transaction.sellerId === sellerId &&
+        (!throughDate || transaction.date <= throughDate),
+    )
+    .reduce(
+      (balance, transaction) =>
+        balance + transaction.netBillCents - transaction.cashReceivedCents,
+      0,
+    );
+}
+
+export function getSellerLedger(
+  sellerId: string,
+  transactions: SellerTransaction[],
+): SellerLedgerRow[] {
+  const ordered = transactions
+    .filter((transaction) => transaction.sellerId === sellerId)
+    .sort(
+      (left, right) =>
+        left.date.localeCompare(right.date) ||
+        left.createdAt.localeCompare(right.createdAt) ||
+        left.id.localeCompare(right.id),
+    );
+  let runningBalanceCents = 0;
+  return ordered.map((transaction) => {
+    runningBalanceCents += transaction.netBillCents - transaction.cashReceivedCents;
+    return { transaction, runningBalanceCents };
+  });
+}
+
+export function getSupplierBalanceCents(
+  agentId: SupplierId,
+  transactions: SupplierTransaction[],
+  throughDate?: string,
+): number {
+  return transactions
+    .filter(
+      (transaction) =>
+        transaction.agentId === agentId &&
+        (!throughDate || transaction.date <= throughDate),
+    )
+    .reduce(
+      (balance, transaction) =>
+        balance +
+        (transaction.kind === "payment"
+          ? -transaction.amountPaidCents
+          : transaction.netPayableCents),
+      0,
+    );
+}
+
+function usedTicketAllocations(
+  transactions: SellerTransaction[],
+  excludedTransactionId?: string,
+): Map<string, number> {
+  const used = new Map<string, number>();
+  for (const transaction of transactions) {
+    if (
+      transaction.kind !== "sale" ||
+      transaction.id === excludedTransactionId
+    ) {
+      continue;
+    }
+    for (const allocation of transaction.allocations) {
+      used.set(
+        allocation.supplierTransactionId,
+        (used.get(allocation.supplierTransactionId) ?? 0) + allocation.quantity,
+      );
+    }
+  }
+  return used;
+}
+
+export function getAvailableTicketCount(
+  agentId: SupplierId,
+  supplierTransactions: SupplierTransaction[],
+  sellerTransactions: SellerTransaction[],
+  excludedTransactionId?: string,
+): number {
+  const used = usedTicketAllocations(sellerTransactions, excludedTransactionId);
+  return supplierTransactions
+    .filter((transaction) => transaction.kind === "tickets" && transaction.agentId === agentId)
+    .reduce(
+      (total, transaction) =>
+        total + Math.max(0, transaction.quantity - (used.get(transaction.id) ?? 0)),
+      0,
+    );
+}
+
+/** Count remaining tickets across all suppliers after customer distributions. */
+export function getPooledAvailableTicketCount(
+  supplierTransactions: SupplierTransaction[],
+  sellerTransactions: SellerTransaction[],
+  throughDate?: string,
+): number {
+  const batches = throughDate ? supplierTransactions.filter((entry) => entry.date <= throughDate) : supplierTransactions;
+  const sales = throughDate ? sellerTransactions.filter((entry) => entry.date <= throughDate) : sellerTransactions;
+  return getAvailableTicketCount("NLB", batches, sales) + getAvailableTicketCount("DLB", batches, sales);
+}
+
+/** Allocate from the shared stock in receipt order, retaining the cost of each batch. */
+export function allocatePooledTickets(
+  quantity: number,
+  supplierTransactions: SupplierTransaction[],
+  sellerTransactions: SellerTransaction[],
+  saleDate: string,
+  excludedTransactionId?: string,
+): TicketAllocationResult & { purchaseCostCents: number; faceValueCents: number } {
+  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+    throw new Error("Quantity must be a positive whole number.");
+  }
+  const used = usedTicketAllocations(sellerTransactions, excludedTransactionId);
+  const batches = supplierTransactions
+    .filter((batch) => batch.kind === "tickets" && batch.date <= saleDate)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  const allocations: TicketAllocation[] = [];
+  let remaining = quantity;
+  let commissionEarnedCents = 0;
+  let purchaseCostCents = 0;
+  let faceValueCents = 0;
+  for (const batch of batches) {
+    const allocated = Math.min(remaining, Math.max(0, batch.quantity - (used.get(batch.id) ?? 0)));
+    if (!allocated) continue;
+    const facePrice = batch.ticketPriceCents ?? 0;
+    allocations.push({ supplierTransactionId: batch.id, quantity: allocated });
+    faceValueCents += allocated * facePrice;
+    purchaseCostCents += allocated * (facePrice - batch.commissionPerTicketCents);
+    commissionEarnedCents += allocated * batch.commissionPerTicketCents;
+    remaining -= allocated;
+    if (!remaining) break;
+  }
+  if (remaining) throw new Error("Not enough tickets in stock for this date.");
+  if (![faceValueCents, purchaseCostCents, commissionEarnedCents].every(Number.isSafeInteger)) {
+    throw new Error("Ticket total is too large.");
+  }
+  return { allocations, commissionEarnedCents, purchaseCostCents, faceValueCents };
+}
+
+export function getSellerDiscountCents(sale: SellerTransaction): number {
+  return sale.sellerDiscountCents ?? sale.quantity * sale.sellerCommissionPerTicketCents;
+}
+
+export function correctUnusedBatchPrice(data: AppData, batchId: string, purchasePrice: number): AppData {
+  const batch = data.supplierTransactions.find((entry) => entry.id === batchId && entry.kind === "tickets");
+  if (!batch || batch.ticketPriceCents === null || !Number.isSafeInteger(purchasePrice) ||
+    purchasePrice <= 0 || purchasePrice > batch.ticketPriceCents) {
+    throw new Error("Invalid purchase price.");
+  }
+  if (data.sellerTransactions.some((sale) => sale.allocations.some((item) => item.supplierTransactionId === batchId))) {
+    throw new Error("This batch already has sales.");
+  }
+  const commission = batch.ticketPriceCents - purchasePrice;
+  const netPayable = purchasePrice * batch.quantity;
+  if (!Number.isSafeInteger(netPayable)) throw new Error("Ticket total is too large.");
+  return {
+    ...data,
+    supplierTransactions: data.supplierTransactions.map((entry) => entry.id === batchId
+      ? { ...entry, commissionPerTicketCents: commission, netPayableCents: netPayable }
+      : entry),
+  };
+}
+
+export function countSoldBySupplier(
+  sale: SellerTransaction,
+  supplierTransactions: SupplierTransaction[],
+): Record<SupplierId, number> {
+  const counts = { NLB: 0, DLB: 0 };
+  if (sale.agentId) {
+    counts[sale.agentId] = sale.quantity;
+  } else {
+    for (const allocation of sale.allocations) {
+      const batch = supplierTransactions.find((item) => item.id === allocation.supplierTransactionId);
+      if (batch) counts[batch.agentId] += allocation.quantity;
+    }
+  }
+  return counts;
+}
+
+export function allocateTickets(
+  agentId: SupplierId,
+  quantity: number,
+  supplierTransactions: SupplierTransaction[],
+  sellerTransactions: SellerTransaction[],
+  excludedTransactionId?: string,
+): TicketAllocationResult {
+  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+    throw new Error("Quantity must be a positive whole number.");
+  }
+  const used = usedTicketAllocations(sellerTransactions, excludedTransactionId);
+  const batches = supplierTransactions
+    .filter((transaction) => transaction.kind === "tickets" && transaction.agentId === agentId)
+    .sort(
+      (left, right) =>
+        left.date.localeCompare(right.date) ||
+        left.createdAt.localeCompare(right.createdAt) ||
+        left.id.localeCompare(right.id),
+    );
+  let remaining = quantity;
+  let commissionEarnedCents = 0;
+  const allocations: TicketAllocation[] = [];
+
+  for (const batch of batches) {
+    const available = Math.max(0, batch.quantity - (used.get(batch.id) ?? 0));
+    const allocated = Math.min(available, remaining);
+    if (allocated > 0) {
+      allocations.push({ supplierTransactionId: batch.id, quantity: allocated });
+      commissionEarnedCents += allocated * batch.commissionPerTicketCents;
+      remaining -= allocated;
+    }
+    if (remaining === 0) break;
+  }
+
+  if (remaining > 0) throw new Error("Not enough tickets in stock for this agent.");
+  return { allocations, commissionEarnedCents };
+}
+
+export function calculateDailyTotals(
+  date: string,
+  transactions: SellerTransaction[],
+  supplierTransactions: SupplierTransaction[] = [],
+): DailyTotals {
+  const dayTransactions = transactions.filter(
+    (transaction) => transaction.date === date && transaction.kind !== "opening",
+  );
+  const ticketSales = dayTransactions.filter(
+    (transaction) => transaction.kind === "sale" && transaction.quantity > 0,
+  );
+  const ticketsSoldByAgent: Record<SupplierId, number> = { NLB: 0, DLB: 0 };
+  for (const sale of ticketSales) {
+    const counts = countSoldBySupplier(sale, supplierTransactions);
+    ticketsSoldByAgent.NLB += counts.NLB;
+    ticketsSoldByAgent.DLB += counts.DLB;
+  }
+
+  const grossSalesCents = ticketSales.reduce(
+    (total, transaction) => total + transaction.grossValueCents,
+    0,
+  );
+  const netBillsCents = ticketSales
+    .filter((transaction) => transaction.sellerId !== null)
+    .reduce((total, transaction) => total + transaction.netBillCents, 0);
+  const cashCollectedCents = dayTransactions.reduce(
+    (total, transaction) => total + transaction.cashReceivedCents,
+    0,
+  );
+  const creditGivenCents = ticketSales
+    .filter((transaction) => transaction.sellerId !== null)
+    .reduce(
+      (total, transaction) =>
+        total + Math.max(0, transaction.netBillCents - transaction.cashReceivedCents),
+      0,
+    );
+  const receivableChangeCents = dayTransactions
+    .filter((transaction) => transaction.sellerId !== null)
+    .reduce(
+      (total, transaction) =>
+        total + transaction.netBillCents - transaction.cashReceivedCents,
+      0,
+    );
+  const commissionEarnedCents = ticketSales.reduce(
+    (total, transaction) => total + transaction.commissionEarnedCents,
+    0,
+  );
+  const sellerCommissionCents = ticketSales.reduce(
+    (total, transaction) => total + getSellerDiscountCents(transaction),
+    0,
+  );
+
+  return {
+    ticketsSoldByAgent,
+    ticketsSold: ticketSales.reduce((total, sale) => total + sale.quantity, 0),
+    grossSalesCents,
+    netBillsCents,
+    cashCollectedCents,
+    creditGivenCents,
+    dueAddedCents: Math.max(0, receivableChangeCents),
+    dueReducedCents: Math.max(0, -receivableChangeCents),
+    commissionEarnedCents,
+    sellerCommissionCents,
+    netProfitCents: commissionEarnedCents - sellerCommissionCents,
+  };
 }

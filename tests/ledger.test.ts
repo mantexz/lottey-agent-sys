@@ -1,321 +1,268 @@
 import { describe, expect, it } from "vitest";
 import {
-  allocatePaymentOldestFirst,
-  allocateStockOldestFirst,
-  customerBalanceCents,
-  dailyCashExpectedCents,
-  duplicateWinningTicket,
-  inventorySummary,
-  lastDayStatus,
+  allocateTickets,
+  allocatePooledTickets,
+  calculateDailyTotals,
+  calculateTicketBillCents,
+  createEmptyAppData,
+  correctUnusedBatchPrice,
+  getAvailableTicketCount,
+  getPooledAvailableTicketCount,
+  getSellerBalanceCents,
+  getSellerLedger,
+  getSupplierBalanceCents,
+  isValidDateKey,
+  normalizeAppData,
   parseLkrToCents,
-  saleOutstandingCents,
-  supplierBalanceCents,
-  type BankDeposit,
-  type CashExpense,
-  type CustomerPayment,
-  type DayStatusEvent,
-  type Purchase,
-  type Sale,
-  type SupplierOpeningBalance,
-  type SupplierPayment,
-  type TicketReturn,
-  type WinningTicket,
+  type SellerTransaction,
+  type SupplierTransaction,
 } from "../src/lib/ledger";
 
-const purchases: Purchase[] = [
-  {
-    id: "p1",
-    supplier: "Supplier A",
-    lottery: "NLB",
-    drawDate: "2026-12-24",
-    quantity: 10,
-    unitCostCents: null,
-    serialStart: "001",
-    serialEnd: "010",
-    createdAt: "2026-12-23T08:00:00.000Z",
-  },
-  {
-    id: "p2",
-    supplier: "Supplier B",
-    lottery: "NLB",
-    drawDate: "2026-12-24",
-    quantity: 5,
-    unitCostCents: null,
-    serialStart: "011",
-    serialEnd: "015",
-    createdAt: "2026-12-23T09:00:00.000Z",
-  },
-];
-
-describe("inventory calculations", () => {
-  it("tracks received, sold, returned, and closing stock for a draw", () => {
-    const sales: Sale[] = [
-      {
-        id: "s1",
-        customerId: "c1",
-        lottery: "NLB",
-        drawDate: "2026-12-24",
-        quantity: 4,
-        totalCents: 16000,
-        paidCents: 16000,
-        createdAt: "2026-12-23T10:00:00.000Z",
-        allocations: [{ purchaseId: "p1", quantity: 4 }],
-      },
-    ];
-    const returns: TicketReturn[] = [
-      {
-        id: "r1",
-        purchaseId: "p1",
-        quantity: 2,
-        serials: "009-010",
-        receivedBy: "Owner",
-        createdAt: "2026-12-23T11:00:00.000Z",
-      },
-    ];
-
-    expect(inventorySummary(purchases, sales, returns, "NLB", "2026-12-24")).toEqual({
-      opening: 0,
-      received: 15,
-      sold: 4,
-      returned: 2,
-      closing: 9,
-    });
-  });
-
-  it("allocates sales from the oldest lot and blocks stock overselling", () => {
-    const allocations = allocateStockOldestFirst(
-      purchases,
-      [],
-      [],
-      "NLB",
-      "2026-12-24",
-      12,
-    );
-    expect(allocations).toEqual([
-      { purchaseId: "p1", quantity: 10 },
-      { purchaseId: "p2", quantity: 2 },
-    ]);
-    expect(() =>
-      allocateStockOldestFirst(purchases, [], [], "NLB", "2026-12-24", 16),
-    ).toThrow("Not enough tickets");
-  });
+const ticketBatch = (
+  id: string,
+  agentId: "NLB" | "DLB",
+  quantity: number,
+  commissionPerTicketCents: number,
+  date = "2026-12-24",
+): SupplierTransaction => ({
+  id,
+  kind: "tickets",
+  agentId,
+  date,
+  ticketPriceCents: 4000,
+  quantity,
+  commissionPerTicketCents,
+  grossValueCents: quantity * 4000,
+  netPayableCents: quantity * (4000 - commissionPerTicketCents),
+  amountPaidCents: 0,
+  note: "",
+  createdAt: `${date}T08:00:00.000Z`,
 });
 
-describe("customer ledger calculations", () => {
-  const sales: Sale[] = [
-    {
-      id: "s1",
-      customerId: "c1",
-      lottery: "NLB",
-      drawDate: "2026-12-24",
-      quantity: 2,
-      totalCents: 8000,
-      paidCents: 2000,
-      createdAt: "2026-12-20T10:00:00.000Z",
-      allocations: [],
-    },
-    {
-      id: "s2",
-      customerId: "c1",
-      lottery: "DLB",
-      drawDate: "2026-12-24",
-      quantity: 1,
-      totalCents: 4000,
-      paidCents: 0,
-      createdAt: "2026-12-21T10:00:00.000Z",
-      allocations: [],
-    },
-  ];
-
-  it("derives balances from sales, payments, and an opening balance", () => {
-    const payments: CustomerPayment[] = [
-      {
-        id: "pay1",
-        customerId: "c1",
-        amountCents: 3000,
-        allocations: [{ saleId: "s1", amountCents: 3000 }],
-        creditCents: 0,
-        createdAt: "2026-12-22T10:00:00.000Z",
-      },
-    ];
-    expect(
-      customerBalanceCents(
-        "c1",
-        sales,
-        payments,
-        [{ id: "opening", customerId: "c1", amountCents: 5000, createdAt: "" }],
-      ),
-    ).toBe(12000);
-  });
-
-  it("applies payment to oldest debt first and keeps overpayment as credit", () => {
-    const result = allocatePaymentOldestFirst("c1", 10000, sales, []);
-    expect(result).toEqual({
-      allocations: [
-        { saleId: "s1", amountCents: 6000 },
-        { saleId: "s2", amountCents: 4000 },
-      ],
-      creditCents: 0,
-    });
-    expect(allocatePaymentOldestFirst("c1", 14000, sales, []).creditCents).toBe(4000);
-  });
-
-  it("shows a sale as paid when a later payment is allocated to it", () => {
-    const payment: CustomerPayment = {
-      id: "pay2",
-      customerId: "c1",
-      amountCents: 6000,
-      allocations: [{ saleId: "s1", amountCents: 6000 }],
-      creditCents: 0,
-      createdAt: "2026-12-22T11:00:00.000Z",
-    };
-    expect(saleOutstandingCents(sales[0], [payment])).toBe(0);
-    expect(saleOutstandingCents(sales[1], [payment])).toBe(4000);
-  });
+const sellerSale = (overrides: Partial<SellerTransaction> = {}): SellerTransaction => ({
+  id: "sale-1",
+  kind: "sale",
+  sellerId: "seller-1",
+  date: "2026-12-24",
+  agentId: "NLB",
+  ticketPriceCents: 4000,
+  quantity: 2,
+  grossValueCents: 8000,
+  netBillCents: 7000,
+  sellerCommissionPerTicketCents: 500,
+  commissionEarnedCents: 1200,
+  cashReceivedCents: 2000,
+  allocations: [{ supplierTransactionId: "batch-1", quantity: 2 }],
+  note: "",
+  createdAt: "2026-12-24T09:00:00.000Z",
+  ...overrides,
 });
 
-describe("LKR input", () => {
-  it("converts decimal rupees to integer cents without rounding", () => {
-    expect(parseLkrToCents("40")).toBe(4000);
+describe("money and dates", () => {
+  it("uses integer cents and rejects invalid decimal precision", () => {
     expect(parseLkrToCents("1,250.05")).toBe(125005);
+    expect(parseLkrToCents("40")).toBe(4000);
     expect(parseLkrToCents("3.456")).toBeNull();
+    expect(parseLkrToCents("-10")).toBeNull();
+  });
+
+  it("validates real calendar dates in YYYY-MM-DD format", () => {
+    expect(isValidDateKey("2026-02-28")).toBe(true);
+    expect(isValidDateKey("2026-02-30")).toBe(false);
+    expect(isValidDateKey("24-12-2026")).toBe(false);
   });
 });
 
-describe("supplier ledger and bank deposits", () => {
-  it("calculates supplier debt from deliveries, returns, payments, deposits, and credited prizes", () => {
-    const ticket: WinningTicket = {
-      id: "w1",
-      lottery: "NLB",
-      drawNumber: "123",
-      serial: "005",
-      prizeCents: 10000,
-      customerId: "c1",
-      status: "credited",
-      supplierId: "Supplier A",
-      createdAt: "2026-12-24T12:00:00.000Z",
-      handedOverAt: "2026-12-24T12:00:00.000Z",
-      receivedBy: "Supplier",
-      receiptReference: "H-1",
-    };
-    const cashPayment: SupplierPayment = {
-      id: "sp1",
-      supplierId: "Supplier A",
-      amountCents: 30000,
-      method: "cash",
-      createdAt: "2026-12-24T12:00:00.000Z",
-      note: "",
-    };
-    const deposit: BankDeposit = {
-      id: "d1",
-      bankAccount: "Bank A",
-      amountCents: 40000,
-      supplierId: "Supplier A",
-      createdAt: "2026-12-24T12:00:00.000Z",
-      slipReference: "S-1",
-    };
-    const opening: SupplierOpeningBalance = {
-      id: "o1",
-      supplierId: "Supplier A",
-      amountCents: 50000,
-      createdAt: "2026-12-24T12:00:00.000Z",
-    };
-    const pricedPurchases = [{ ...purchases[0], unitCostCents: 25000 }];
-
-    expect(supplierBalanceCents("Supplier A", pricedPurchases, [
-      { id: "r1", purchaseId: "p1", quantity: 2, serials: "", receivedBy: "Supplier", createdAt: "2026-12-24T12:00:00.000Z" },
-    ], [cashPayment], [deposit], [opening], [ticket])).toBe(170000);
-    expect(supplierBalanceCents("Supplier A", pricedPurchases, [], [], [], [], [{ ...ticket, status: "handed_to_supplier" }])).toBe(250000);
+describe("seller ledger calculations", () => {
+  it("calculates seller ticket bill after commission", () => {
+    expect(calculateTicketBillCents(3, 4000, 500)).toBe(10500);
+    expect(() => calculateTicketBillCents(0, 4000, 0)).toThrow("Quantity");
+    expect(() => calculateTicketBillCents(1, 4000, 4001)).toThrow("invalid");
   });
 
-  it("counts a linked supplier deposit once in expected cash", () => {
-    const deposit: BankDeposit = {
-      id: "d1",
-      bankAccount: "Bank A",
-      amountCents: 300000,
-      supplierId: "Supplier A",
-      createdAt: "2026-12-24T12:00:00.000Z",
-      slipReference: "S-1",
-    };
-    const supplierPayment: SupplierPayment = {
-      id: "sp1",
-      supplierId: "Supplier A",
-      amountCents: 100000,
-      method: "cash",
-      createdAt: "2026-12-24T12:00:00.000Z",
-      note: "",
-    };
-    const expense: CashExpense = {
-      id: "e1",
-      amountCents: 50000,
-      category: "Transport",
-      createdAt: "2026-12-24T12:00:00.000Z",
-    };
-    const customerPayment: CustomerPayment = {
-      id: "cp1",
-      customerId: "c1",
-      amountCents: 5000,
-      allocations: [],
-      creditCents: 0,
-      createdAt: "2026-12-24T12:00:00.000Z",
-    };
-    const cashSale: Sale = {
-      id: "s-cash",
-      customerId: "c1",
-      lottery: "NLB",
-      drawDate: "2026-12-24",
-      quantity: 1,
-      totalCents: 4000,
-      paidCents: 2000,
-      createdAt: "2026-12-24T12:00:00.000Z",
-      allocations: [],
-    };
-    expect(dailyCashExpectedCents(
-      "2026-12-24",
-      1000000,
-      [cashSale],
-      [customerPayment],
-      [supplierPayment],
-      [deposit],
-      [expense],
-    )).toBe(557000);
-  });
-});
-
-describe("winning ticket controls", () => {
-  const ticket: WinningTicket = {
-    id: "w1",
-    lottery: "DLB",
-    drawNumber: "777",
-    serial: "S-10",
-    prizeCents: 250000,
-    customerId: "c1",
-    status: "received",
-    supplierId: null,
-    createdAt: "2026-12-24T12:00:00.000Z",
-    handedOverAt: null,
-    receivedBy: null,
-    receiptReference: null,
-  };
-
-  it("rejects duplicate lottery, draw, and serial combinations", () => {
-    expect(duplicateWinningTicket([ticket], "DLB", "777", "S-10")).toBe(true);
-    expect(duplicateWinningTicket([ticket], "NLB", "777", "S-10")).toBe(false);
-    expect(duplicateWinningTicket([ticket], "DLB", "778", "S-10")).toBe(false);
-  });
-
-  it("applies prize credit to the customer only after confirmation", () => {
-    expect(customerBalanceCents("c1", [], [], [], [ticket])).toBe(0);
-    expect(customerBalanceCents("c1", [], [], [], [{ ...ticket, status: "credited" }])).toBe(-250000);
-    expect(customerBalanceCents("c1", [], [], [], [{ ...ticket, status: "reimbursed" }])).toBe(-250000);
-  });
-
-  it("uses the most recent owner day-status event", () => {
-    const events: DayStatusEvent[] = [
-      { id: "c1", date: "2026-12-24", status: "closed", reason: "closed", createdAt: "2026-12-24T12:00:00.000Z" },
-      { id: "r1", date: "2026-12-24", status: "reopened", reason: "correction", createdAt: "2026-12-24T12:10:00.000Z" },
+  it("derives due, advance, and chronological running balance from entries", () => {
+    const transactions: SellerTransaction[] = [
+      sellerSale(),
+      sellerSale({
+        id: "payment-1",
+        kind: "payment",
+        date: "2026-12-25",
+        agentId: null,
+        ticketPriceCents: null,
+        quantity: 0,
+        grossValueCents: 0,
+        netBillCents: 0,
+        sellerCommissionPerTicketCents: 0,
+        commissionEarnedCents: 0,
+        cashReceivedCents: 8000,
+        allocations: [],
+        createdAt: "2026-12-25T10:00:00.000Z",
+      }),
     ];
-    expect(lastDayStatus(events, "2026-12-24")).toBe("reopened");
-    expect(lastDayStatus(events, "2026-12-25")).toBeNull();
+    expect(getSellerBalanceCents("seller-1", transactions)).toBe(-3000);
+    expect(getSellerLedger("seller-1", transactions).map((row) => row.runningBalanceCents)).toEqual([
+      5000,
+      -3000,
+    ]);
+  });
+
+  it("calculates daily sales, cash, credit, and net commission profit", () => {
+    const totals = calculateDailyTotals("2026-12-24", [
+      sellerSale(),
+      sellerSale({
+        id: "cash-sale",
+        sellerId: null,
+        quantity: 1,
+        grossValueCents: 4000,
+        netBillCents: 4000,
+        sellerCommissionPerTicketCents: 0,
+        commissionEarnedCents: 600,
+        cashReceivedCents: 4000,
+        allocations: [],
+        createdAt: "2026-12-24T10:00:00.000Z",
+      }),
+    ]);
+    expect(totals).toMatchObject({
+      ticketsSoldByAgent: { NLB: 3, DLB: 0 },
+      ticketsSold: 3,
+      grossSalesCents: 12000,
+      cashCollectedCents: 6000,
+      creditGivenCents: 5000,
+      commissionEarnedCents: 1800,
+      sellerCommissionCents: 1000,
+      netProfitCents: 800,
+    });
+  });
+});
+
+describe("agent inventory and payable", () => {
+  it("corrects an unused batch cost and preserves already allocated batches", () => {
+    const data = createEmptyAppData();
+    data.supplierTransactions.push(ticketBatch("batch", "NLB", 1000, 250));
+    const corrected = correctUnusedBatchPrice(data, "batch", 3150);
+    expect(getSupplierBalanceCents("NLB", corrected.supplierTransactions)).toBe(3150000);
+    const allocation = allocatePooledTickets(1, corrected.supplierTransactions, [], "2026-12-24");
+    expect(3250 - allocation.purchaseCostCents).toBe(100);
+    corrected.sellerTransactions.push(sellerSale({ allocations: allocation.allocations }));
+    expect(() => correctUnusedBatchPrice(corrected, "batch", 3100)).toThrow("already has sales");
+    expect(data.supplierTransactions[0].commissionPerTicketCents).toBe(250);
+  });
+
+  it("allocates shared stock across suppliers and calculates the purchase cost", () => {
+    const batches = [
+      ticketBatch("nlb", "NLB", 2, 750, "2026-12-23"),
+      ticketBatch("dlb", "DLB", 3, 700, "2026-12-24"),
+    ];
+    const allocation = allocatePooledTickets(3, batches, [], "2026-12-24");
+    expect(allocation).toEqual({
+      allocations: [
+        { supplierTransactionId: "nlb", quantity: 2 },
+        { supplierTransactionId: "dlb", quantity: 1 },
+      ],
+      faceValueCents: 12000,
+      purchaseCostCents: 9800,
+      commissionEarnedCents: 2200,
+    });
+    const sale = sellerSale({ agentId: null, quantity: 3, allocations: allocation.allocations });
+    expect(getPooledAvailableTicketCount(batches, [sale], "2026-12-24")).toBe(2);
+    expect(getPooledAvailableTicketCount(batches, [sale], "2026-12-23")).toBe(2);
+    expect(() => allocatePooledTickets(3, batches, [], "2026-12-23")).toThrow("Not enough tickets");
+  });
+
+  it("keeps explicit lending prices and discounts when loading saved data", () => {
+    const data = createEmptyAppData();
+    data.sellerTransactions.push(sellerSale({
+      agentId: null, lendingPriceCents: 3350, purchaseCostCents: 6500,
+      sellerDiscountCents: 1300, netBillCents: 6700,
+    }));
+    expect(normalizeAppData(data)).toEqual({ data, migrated: false });
+  });
+
+  it("allocates FIFO batches and blocks overselling", () => {
+    const batches = [
+      ticketBatch("batch-1", "NLB", 2, 600, "2026-12-23"),
+      ticketBatch("batch-2", "NLB", 4, 700, "2026-12-24"),
+    ];
+    const existing = [sellerSale({ allocations: [{ supplierTransactionId: "batch-1", quantity: 1 }] })];
+    expect(getAvailableTicketCount("NLB", batches, existing)).toBe(5);
+    expect(allocateTickets("NLB", 3, batches, existing)).toEqual({
+      allocations: [
+        { supplierTransactionId: "batch-1", quantity: 1 },
+        { supplierTransactionId: "batch-2", quantity: 2 },
+      ],
+      commissionEarnedCents: 2000,
+    });
+    expect(() => allocateTickets("NLB", 7, batches, existing)).toThrow("Not enough tickets");
+  });
+
+  it("calculates payable from deliveries, opening balances, and payments", () => {
+    const entries: SupplierTransaction[] = [
+      { ...ticketBatch("b1", "DLB", 10, 500), kind: "tickets" },
+      {
+        id: "opening",
+        kind: "opening",
+        agentId: "DLB",
+        date: "2026-12-23",
+        ticketPriceCents: null,
+        quantity: 0,
+        commissionPerTicketCents: 0,
+        grossValueCents: 0,
+        netPayableCents: 5000,
+        amountPaidCents: 0,
+        note: "",
+        createdAt: "2026-12-23T08:00:00.000Z",
+      },
+      {
+        id: "paid",
+        kind: "payment",
+        agentId: "DLB",
+        date: "2026-12-25",
+        ticketPriceCents: null,
+        quantity: 0,
+        commissionPerTicketCents: 0,
+        grossValueCents: 0,
+        netPayableCents: 0,
+        amountPaidCents: 12000,
+        note: "",
+        createdAt: "2026-12-25T08:00:00.000Z",
+      },
+    ];
+    expect(getSupplierBalanceCents("DLB", entries)).toBe(28000);
+  });
+});
+
+describe("local data migration", () => {
+  it("updates previous built-in prices while preserving custom prices and transactions", () => {
+    const data = createEmptyAppData();
+    const old = { ...data, settings: { ...data.settings, pricingDefaultsVersion: undefined,
+      defaultPurchasePriceCents: 3250, defaultLendingPriceCents: 3350 } };
+    expect(normalizeAppData(old).data.settings).toMatchObject({
+      defaultPurchasePriceCents: 3150, defaultLendingPriceCents: 3250, pricingDefaultsVersion: 2,
+    });
+    const custom = { ...old, settings: { ...old.settings, defaultPurchasePriceCents: 3000 } };
+    expect(normalizeAppData(custom).data.settings.defaultPurchasePriceCents).toBe(3000);
+    const explicitlySaved = { ...data, settings: { ...data.settings,
+      defaultPurchasePriceCents: 3250, defaultLendingPriceCents: 3350 } };
+    expect(normalizeAppData(explicitlySaved).data.settings).toEqual(explicitlySaved.settings);
+  });
+
+  it("preserves a previous schema snapshot as an archive instead of remapping it", () => {
+    const oldSnapshot = { customers: [{ name: "Old record" }], sales: [] };
+    const result = normalizeAppData(oldSnapshot);
+    expect(result.migrated).toBe(true);
+    expect(result.data.legacyArchive).toEqual(oldSnapshot);
+    expect(result.data.sellers).toEqual([]);
+    expect(normalizeAppData(createEmptyAppData()).migrated).toBe(false);
+  });
+
+  it("archives malformed schema-v2 records rather than trusting their shape", () => {
+    const invalidSnapshot = {
+      ...createEmptyAppData(),
+      sellerTransactions: [{ id: "broken", date: "not-a-date" }],
+    };
+    const result = normalizeAppData(invalidSnapshot);
+    expect(result.migrated).toBe(true);
+    expect(result.data.sellerTransactions).toEqual([]);
+    expect(result.data.legacyArchive).toEqual(invalidSnapshot);
   });
 });

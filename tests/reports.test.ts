@@ -1,120 +1,139 @@
 import { describe, expect, it } from "vitest";
-import { buildReportSummary, reportCsv, reportDateRange } from "../src/lib/reports";
-import type {
-  CustomerAccount,
-  CustomerPayment,
-  Purchase,
-  Sale,
-  TicketReturn,
-} from "../src/lib/ledger";
+import { createEmptyAppData, type SellerTransaction, type SupplierTransaction } from "../src/lib/ledger";
+import { getDailyReport, getMonthlyReport, reportCsv } from "../src/lib/reports";
 
-describe("report date ranges", () => {
-  it("builds inclusive daily, seven-day weekly, and month-to-date ranges", () => {
-    expect(reportDateRange("daily", "2026-12-24")).toEqual({
-      from: "2026-12-24",
-      to: "2026-12-24",
+const seller: SellerTransaction = {
+  id: "sale-1",
+  kind: "sale",
+  sellerId: "seller-1",
+  date: "2026-12-24",
+  agentId: "NLB",
+  ticketPriceCents: 4000,
+  quantity: 2,
+  grossValueCents: 8000,
+  netBillCents: 7000,
+  sellerCommissionPerTicketCents: 500,
+  commissionEarnedCents: 1200,
+  cashReceivedCents: 2000,
+  allocations: [{ supplierTransactionId: "purchase-1", quantity: 2 }],
+  note: "",
+  createdAt: "2026-12-24T10:00:00.000Z",
+};
+
+const supplier: SupplierTransaction = {
+  id: "purchase-1",
+  kind: "tickets",
+  agentId: "NLB",
+  date: "2026-12-24",
+  ticketPriceCents: 4000,
+  quantity: 10,
+  commissionPerTicketCents: 600,
+  grossValueCents: 40000,
+  netPayableCents: 34000,
+  amountPaidCents: 0,
+  note: "",
+  createdAt: "2026-12-24T08:00:00.000Z",
+};
+
+describe("daily reports", () => {
+  it("reports lending margin for a shared-stock sale", () => {
+    const data = createEmptyAppData();
+    data.supplierTransactions.push({ ...supplier, commissionPerTicketCents: 850, netPayableCents: 31500 });
+    data.sellerTransactions.push({
+      ...seller, agentId: null, quantity: 2, grossValueCents: 8000,
+      netBillCents: 6500, lendingPriceCents: 3250, purchaseCostCents: 6300,
+      commissionEarnedCents: 1700, sellerDiscountCents: 1500,
+      sellerCommissionPerTicketCents: 0,
     });
-    expect(reportDateRange("weekly", "2026-12-24")).toEqual({
-      from: "2026-12-18",
-      to: "2026-12-24",
+    expect(getDailyReport(data, "2026-12-24")).toMatchObject({
+      ticketsSold: 2, ticketsSoldByAgent: { NLB: 2, DLB: 0 },
+      netProfitCents: 200, sellerCommissionCents: 1500,
     });
-    expect(reportDateRange("monthly", "2026-12-24")).toEqual({
-      from: "2026-12-01",
-      to: "2026-12-24",
+    expect(getMonthlyReport(data, 2026, 12)).toMatchObject({ ticketsSold: 2, netProfitCents: 200 });
+  });
+
+  it("reports ticket counts, sales, cash, credit, and profit", () => {
+    const data = createEmptyAppData();
+    data.sellers.push({ id: "seller-1", name: "One", phone: "", defaultCommissionCents: 500, createdAt: "" });
+    data.sellerTransactions.push(seller);
+    data.supplierTransactions.push(supplier);
+    const report = getDailyReport(data, "2026-12-24");
+    expect(report).toMatchObject({
+      ticketsSold: 2,
+      ticketsSoldByAgent: { NLB: 2, DLB: 0 },
+      ticketsPurchasedByAgent: { NLB: 10, DLB: 0 },
+      grossSalesCents: 8000,
+      cashCollectedCents: 2000,
+      creditGivenCents: 5000,
+      netProfitCents: 200,
     });
+    expect(reportCsv(report)).toContain('"Net profit (Rs.)","2"');
+  });
+
+  it("rejects malformed report dates", () => {
+    expect(() => getDailyReport(createEmptyAppData(), "2026-02-30")).toThrow("invalid");
   });
 });
 
-describe("business report totals", () => {
-  it("reports inventory, collections, commission, estimated profit, and balances", () => {
-    const customers: CustomerAccount[] = [
+describe("monthly reports", () => {
+  it("reports monthly purchase/sales, profit, cash flow, and outstanding balances", () => {
+    const data = createEmptyAppData();
+    data.sellers.push({ id: "seller-1", name: "One", phone: "", defaultCommissionCents: 500, createdAt: "" });
+    data.sellerTransactions.push(
+      seller,
       {
-        id: "c1",
-        name: "Customer One",
-        phone: "",
-        creditLimitCents: null,
-        commissionPerTicketCents: 500,
+        id: "opening-seller",
+        kind: "opening",
+        sellerId: "seller-1",
+        date: "2026-12-01",
+        agentId: null,
+        ticketPriceCents: null,
+        quantity: 0,
+        grossValueCents: 0,
+        netBillCents: 1000,
+        sellerCommissionPerTicketCents: 0,
+        commissionEarnedCents: 0,
+        cashReceivedCents: 0,
+        allocations: [],
+        note: "",
+        createdAt: "2026-12-01T08:00:00.000Z",
       },
-    ];
-    const purchases: Purchase[] = [
+    );
+    data.supplierTransactions.push(
+      supplier,
       {
-        id: "p1",
-        supplier: "Supplier A",
-        lottery: "NLB",
-        drawDate: "2026-12-24",
-        quantity: 10,
-        unitCostCents: 2500,
-        serialStart: "001",
-        serialEnd: "010",
-        createdAt: "2026-12-24T12:00:00.000Z",
+        id: "payment-1",
+        kind: "payment",
+        agentId: "NLB",
+        date: "2026-12-28",
+        ticketPriceCents: null,
+        quantity: 0,
+        commissionPerTicketCents: 0,
+        grossValueCents: 0,
+        netPayableCents: 0,
+        amountPaidCents: 10000,
+        note: "",
+        createdAt: "2026-12-28T08:00:00.000Z",
       },
-    ];
-    const sales: Sale[] = [
-      {
-        id: "s1",
-        customerId: "c1",
-        lottery: "NLB",
-        drawDate: "2026-12-24",
-        quantity: 2,
-        totalCents: 8000,
-        paidCents: 4000,
-        commissionCents: 1000,
-        createdAt: "2026-12-24T12:00:00.000Z",
-        allocations: [{ purchaseId: "p1", quantity: 2 }],
-      },
-    ];
-    const returns: TicketReturn[] = [
-      {
-        id: "r1",
-        purchaseId: "p1",
-        quantity: 1,
-        serials: "010",
-        receivedBy: "Supplier A",
-        createdAt: "2026-12-24T12:00:00.000Z",
-      },
-    ];
-    const payments: CustomerPayment[] = [
-      {
-        id: "cp1",
-        customerId: "c1",
-        amountCents: 1000,
-        allocations: [{ saleId: "s1", amountCents: 1000 }],
-        creditCents: 0,
-        createdAt: "2026-12-24T12:00:00.000Z",
-      },
-    ];
-    const summary = buildReportSummary(
-      "2026-12-24",
-      "2026-12-24",
-      customers,
-      purchases,
-      sales,
-      returns,
-      payments,
-      [],
-      [],
-      [],
-      [],
-      [],
-      [{ id: "e1", amountCents: 1000, category: "Transport", createdAt: "2026-12-24T12:00:00.000Z" }],
     );
 
-    expect(summary).toMatchObject({
-      ticketsOpening: 0,
-      ticketsBought: 10,
+    const report = getMonthlyReport(data, 2026, 12);
+    expect(report).toMatchObject({
+      ticketsPurchased: 10,
       ticketsSold: 2,
-      ticketsReturned: 1,
-      ticketsClosing: 7,
-      salesCents: 8000,
-      creditGivenCents: 4000,
-      moneyCollectedCents: 5000,
-      ticketCostCents: 5000,
-      commissionCents: 1000,
-      expensesCents: 1000,
-      estimatedProfitCents: 2000,
-      customerDebtCents: 3000,
-      supplierDebtCents: 22500,
+      grossSalesCents: 8000,
+      cashCollectedCents: 2000,
+      creditGivenCents: 5000,
+      netProfitCents: 200,
+      paidToAgentsCents: 10000,
+      outstandingReceivablesCents: 6000,
+      outstandingPayablesCents: 24000,
     });
-    expect(reportCsv(summary)).toContain('"Estimated profit (sales - sold ticket cost - expenses, LKR)","20"');
+    expect(reportCsv(report)).toContain('"Net monthly profit (Rs.)","2"');
+  });
+
+  it("rejects invalid month or year values", () => {
+    expect(() => getMonthlyReport(createEmptyAppData(), 2026, 13)).toThrow("month");
+    expect(() => getMonthlyReport(createEmptyAppData(), 1999, 1)).toThrow("year");
   });
 });

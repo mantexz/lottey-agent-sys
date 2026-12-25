@@ -136,6 +136,39 @@ app.whenReady().then(async () => {
     setInterval(createAutomaticDailyBackup, 60 * 60 * 1000);
     ipcMain.handle("state:load", () => loadState());
     ipcMain.handle("state:save", (_event, payload: unknown) => saveState(payload));
+    ipcMain.handle("data:export", async (_event, contents: unknown) => {
+      if (typeof contents !== "string" || contents.length > 10_000_000) throw new Error("Invalid export.");
+      const result = await dialog.showSaveDialog({
+        title: "Export portable data",
+        defaultPath: `lottery-agent-data-${localDateStamp()}.json`,
+        filters: [{ name: "Lottery Agent data", extensions: ["json"] }],
+      });
+      if (result.canceled || !result.filePath) return null;
+      fs.writeFileSync(result.filePath, contents, "utf8");
+      return result.filePath;
+    });
+    ipcMain.handle("data:open", async () => {
+      const result = await dialog.showOpenDialog({
+        title: "Open portable data",
+        properties: ["openFile"],
+        filters: [{ name: "Lottery Agent data", extensions: ["json"] }],
+      });
+      if (result.canceled || !result.filePaths[0]) return null;
+      const file = result.filePaths[0];
+      if (fs.statSync(file).size > 10_000_000) throw new Error("Data file is too large.");
+      return fs.readFileSync(file, "utf8");
+    });
+    ipcMain.handle("data:import", (_event, payload: unknown) => {
+      if (typeof payload !== "string" || payload.length > 10_000_000) throw new Error("Invalid import.");
+      const parsed: unknown = JSON.parse(payload);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid import.");
+      const backupDirectory = path.join(app.getPath("userData"), "backups");
+      fs.mkdirSync(backupDirectory, { recursive: true });
+      if (fs.existsSync(databasePath)) {
+        fs.copyFileSync(databasePath, path.join(backupDirectory, `before-import-${Date.now()}.sqlite`));
+      }
+      return saveState(payload);
+    });
     ipcMain.handle("external:open", async (_event, address: unknown) => {
       if (typeof address !== "string") throw new Error("External link is invalid.");
       const url = new URL(address);

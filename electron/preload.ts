@@ -4,5 +4,8 @@ contextBridge.exposeInMainWorld("lotteryDesk", {
   loadState: () => ipcRenderer.invoke("state:load"),
   saveState: (payload: string) => ipcRenderer.invoke("state:save", payload),
   createBackup: () => ipcRenderer.invoke("database:backup"),
+  exportData: (contents: string) => ipcRenderer.invoke("data:export", contents),
+  openData: () => ipcRenderer.invoke("data:open"),
+  importData: (payload: string) => ipcRenderer.invoke("data:import", payload),
   openExternal: (url: string) => ipcRenderer.invoke("external:open", url),
 });
