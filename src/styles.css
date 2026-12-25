@@ -116,6 +116,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .two-panels .panel-heading { margin-top: 16px; }
 .two-panels .panel-heading:first-child { margin-top: 0; }
 .divider { height: 1px; margin: 24px 0; background: var(--line); }
+.payment-preview { margin-top: 16px; }
+.batch-price-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .agent-tabs { display: flex; gap: 8px; }
 .agent-tab { min-width: 120px; min-height: 48px; border: 1px solid var(--line); border-radius: 9px; background: white; font-weight: 700; cursor: pointer; }
 .agent-tab.selected { color: white; border-color: var(--green); background: var(--green); }

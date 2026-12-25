@@ -48,7 +48,7 @@ export function exportDataFile(data: AppData, exportedAt = new Date().toISOStrin
 
 export function importDataFile(contents: string): AppData {
   if (contents.length > 10_000_000) throw new Error("Data file is too large.");
-  const file: unknown = JSON.parse(contents);
+  const file: unknown = JSON.parse(contents.replace(/^\uFEFF/, ""));
   if (!file || typeof file !== "object" || !("format" in file) || file.format !== TRANSFER_FORMAT ||
     !("version" in file) || file.version !== 1 || !("data" in file)) {
     throw new Error("Unsupported data file.");

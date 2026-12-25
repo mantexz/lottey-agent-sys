@@ -12,7 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent, ReactNode } from "react";
+import type { ChangeEvent, FormEvent, ReactNode } from "react";
 import {
   allocatePooledTickets,
   DEFAULT_LENDING_PRICE_CENTS,
@@ -25,6 +25,8 @@ import {
   getSellerBalanceCents,
   getSellerLedger,
   getSupplierBalanceCents,
+  getSupplierAccountSummary,
+  getSupplierLedger,
   isValidDateKey,
   localDateKey,
   normalizeAppData,
@@ -154,6 +156,7 @@ export default function App() {
   const [monthlyValue, setMonthlyValue] = useState(TODAY().slice(0, 7));
   const [reportDate, setReportDate] = useState(TODAY());
   const [agentDate, setAgentDate] = useState(TODAY());
+  const [supplierPayment, setSupplierPayment] = useState("");
   const [backupNotice, setBackupNotice] = useState("");
   const [correctingBatchId, setCorrectingBatchId] = useState("");
   const [correctionPrice, setCorrectionPrice] = useState("");
@@ -163,6 +166,7 @@ export default function App() {
   const [transferNotice, setTransferNotice] = useState("");
   const [chartMeasure, setChartMeasure] = useState<"tickets" | "sales">("tickets");
   const skipImportedPersist = useRef(false);
+  const importFileInput = useRef<HTMLInputElement>(null);
   const skipFirstPersist = useRef(true);
 
   useEffect(() => {
@@ -290,6 +294,9 @@ export default function App() {
   }
   const selectedMonthlyReport = monthlyReport;
   const correctingBatch = data.supplierTransactions.find((batch) => batch.id === correctingBatchId);
+  const correctedUnitPrice = parseLkrToCents(correctionPrice);
+  const supplierSummary = getSupplierAccountSummary(activeAgent, data.supplierTransactions);
+  const paymentValue = parseLkrToCents(supplierPayment);
 
   function batchHasSales(id: string) {
     return data.sellerTransactions.some((sale) => sale.allocations.some((item) => item.supplierTransactionId === id));
@@ -573,6 +580,7 @@ export default function App() {
       supplierTransactions: [...current.supplierTransactions, entry],
     }));
     event.currentTarget.reset();
+    setSupplierPayment("");
     setSavedNotice();
   }
 
@@ -652,10 +660,10 @@ export default function App() {
   async function createBackup() {
     try {
       const backupPath = await window.lotteryDesk.createBackup();
-      setBackupNotice(backupPath ? `${t("backupDatabase")}: ${backupPath}` : t("backupError"));
+      setBackupNotice(backupPath ? `${t("backupDatabase")}: ${backupPath}` : "");
     } catch (error) {
       console.error("Could not create database backup.", error);
-      setBackupNotice(t("backupError"));
+      setBackupNotice(`${t("backupError")} ${error instanceof Error ? error.message : ""}`);
     }
   }
 
@@ -679,23 +687,39 @@ export default function App() {
   }
 
   async function exportPortableData() {
+    const contents = exportDataFile(data);
     try {
-      const file = await window.lotteryDesk.exportData(exportDataFile(data));
-      if (file) setTransferNotice("dataExported");
-    } catch {
-      setTransferNotice("exportFailed");
+      if (typeof window.lotteryDesk.exportData !== "function") throw new Error("Desktop export is unavailable.");
+      const file = await window.lotteryDesk.exportData(contents);
+      setTransferNotice(file ? "dataExported" : "");
+    } catch (error) {
+      console.warn("Desktop export unavailable; starting a file download.", error);
+      try {
+        const url = URL.createObjectURL(new Blob([contents], { type: "application/json;charset=utf-8" }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `lottery-agent-data-${TODAY()}.json`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+        setTransferNotice("exportStarted");
+      } catch (downloadError) {
+        setTransferNotice(`${t("exportFailed")} ${downloadError instanceof Error ? downloadError.message : ""}`);
+      }
     }
   }
 
-  async function choosePortableData() {
+  async function readPortableFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
     try {
-      const contents = await window.lotteryDesk.openData();
-      if (contents !== null) {
-        setPendingImport(importDataFile(contents));
-        setTransferNotice("");
-      }
-    } catch {
-      setTransferNotice("importInvalid");
+      if (file.size > 10_000_000) throw new Error("Data file is too large.");
+      setPendingImport(importDataFile(await file.text()));
+      setTransferNotice("");
+    } catch (error) {
+      setTransferNotice(`${t("importInvalid")} ${error instanceof Error ? error.message : ""}`);
     }
   }
 
@@ -704,7 +728,19 @@ export default function App() {
     setImporting(true);
     try {
       await window.lotteryDesk.saveState(JSON.stringify(data));
-      await window.lotteryDesk.importData(JSON.stringify(pendingImport));
+      try {
+        if (typeof window.lotteryDesk.importData !== "function") throw new Error("Desktop import is unavailable.");
+        await window.lotteryDesk.importData(JSON.stringify(pendingImport));
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (!/unavailable|no handler registered/i.test(message)) throw error;
+        const backup = await window.lotteryDesk.createBackup();
+        if (!backup) {
+          setTransferNotice("importBackupCanceled");
+          return;
+        }
+        await window.lotteryDesk.saveState(JSON.stringify(pendingImport));
+      }
       skipImportedPersist.current = true;
       setData(pendingImport);
       setPendingImport(null);
@@ -712,8 +748,8 @@ export default function App() {
       setActiveSellerId("");
       setEditingId("");
       setTransferNotice("dataImported");
-    } catch {
-      setTransferNotice("importFailed");
+    } catch (error) {
+      setTransferNotice(`${t("importFailed")} ${error instanceof Error ? error.message : ""}`);
     } finally {
       setImporting(false);
     }
@@ -872,7 +908,7 @@ export default function App() {
 
           {page === "agents" && (
             <>
-              <div className="agent-tabs">{AGENTS.map((agent) => <button key={agent} className={`agent-tab ${activeAgent === agent ? "selected" : ""}`} onClick={() => setActiveAgent(agent)}>{agent}</button>)}</div>
+              <div className="agent-tabs">{AGENTS.map((agent) => <button key={agent} className={`agent-tab ${activeAgent === agent ? "selected" : ""}`} onClick={() => { setActiveAgent(agent); setSupplierPayment(""); }}>{agent}</button>)}</div>
               <section className="metrics two">
                 <Metric title={t("agentBalance")} value={moneyText(getSupplierBalanceCents(activeAgent, data.supplierTransactions))} detail={activeAgent} />
                 <Metric title={t("availableTickets")} value={getAvailableTicketCount(activeAgent, data.supplierTransactions, data.sellerTransactions)} detail={activeAgent} />
@@ -884,7 +920,7 @@ export default function App() {
                     <Field label={t("date")}><input type="date" name="date" required defaultValue={agentDate} onChange={(event) => setAgentDate(event.target.value)} /></Field>
                     <PriceField key={`${activeAgent}-${data.settings.defaultTicketPriceCents}`} label={t("ticketPrice")} settingsPrice={data.settings.defaultTicketPriceCents} otherLabel={t("customPrice")} />
                     <Field label={t("quantity")}><input type="number" name="quantity" min="1" step="1" defaultValue="1" required /></Field>
-                    <AmountField key={activeAgent} label={t("purchasePrice")} name="purchasePrice" defaultValue={formatInputCents(data.settings.defaultPurchasePriceCents ?? DEFAULT_PURCHASE_PRICE_CENTS)} />
+                    <AmountField key={activeAgent} label={t("purchasePrice")} name="purchasePrice" defaultValue={formatInputCents(data.settings.defaultPurchasePriceCents ?? DEFAULT_PURCHASE_PRICE_CENTS)} hint={t("newBatchPriceHelp")} />
                     <Field label={t("noteOptional")}><input name="note" /></Field>
                     <button className="button button-primary" type="submit">{t("recordTickets")}</button>
                   </form>
@@ -892,15 +928,32 @@ export default function App() {
                   <PanelHeading title={t("recordPayment")} />
                   <form className="form-grid" onSubmit={saveAgentPayment}>
                     <Field label={t("date")}><input type="date" name="date" required defaultValue={agentDate} /></Field>
-                    <AmountField label={t("amountReceived")} name="amount" />
+                    <AmountField label={`${t("amountPaidTo")} ${activeAgent}`} name="amount" value={supplierPayment} onChange={setSupplierPayment} />
                     <Field label={t("noteOptional")}><input name="note" /></Field>
                     <button className="button button-primary" type="submit">{t("recordPayment")}</button>
                   </form>
+                  {paymentValue !== null && paymentValue > 0 && <div className="calc-preview payment-preview" aria-live="polite">
+                    <span>{t("balanceAfterPayment")}: <strong>{moneyText(supplierSummary.balance - paymentValue)}</strong></span>
+                  </div>}
                   <button className="text-button" onClick={() => setShowOpeningForm(true)}>{t("recordOpeningPayable")}</button>
                 </section>
                 <section className="panel">
+                  <PanelHeading title={t("supplierAccount")} subtitle={activeAgent} />
+                  <ReportGrid items={[
+                    [t("ticketPurchases"), moneyText(supplierSummary.purchases)],
+                    [t("openingPayable"), moneyText(supplierSummary.opening)],
+                    [t("paymentsMade"), moneyText(supplierSummary.paid)],
+                    [t("agentBalance"), moneyText(supplierSummary.balance)],
+                  ]} />
+                  <div className="divider" />
+                  {data.supplierTransactions.filter((entry) => entry.agentId === activeAgent && entry.kind === "tickets" && !batchHasSales(entry.id)).map((entry) =>
+                    <div className="batch-price-row" key={entry.id}>
+                      <span>{entry.date} · {entry.quantity} {t("ticketsLabel")} · {moneyText((entry.ticketPriceCents ?? 0) - entry.commissionPerTicketCents)} / {t("perTicket")}</span>
+                      <button className="button button-secondary" onClick={() => openBatchCorrection(entry.id)}>{t("correctPurchasePrice")}</button>
+                    </div>)}
+                  <div className="divider" />
                   <PanelHeading title={t("supplierHistory")} />
-                  <SupplierTable entries={data.supplierTransactions.filter((entry) => entry.agentId === activeAgent).sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt))} language={language} canCorrect={(id) => !batchHasSales(id)} onCorrect={openBatchCorrection} />
+                  <SupplierTable agent={activeAgent} entries={data.supplierTransactions} language={language} />
                 </section>
               </div>
               {showOpeningForm && <Modal title={t("recordOpeningPayable")} onClose={() => setShowOpeningForm(false)}>
@@ -1002,7 +1055,8 @@ export default function App() {
               <div className="backup-row">
                 <button className="button button-secondary" disabled={!hydrated} onClick={verifySavedRecords}>{t("verifyRecords")}</button>
                 <button className="button button-secondary" disabled={!hydrated} onClick={exportPortableData}><Download size={18} />{t("exportData")}</button>
-                <button className="button button-secondary" disabled={!hydrated} onClick={choosePortableData}>{t("importData")}</button>
+                <button className="button button-secondary" disabled={!hydrated} onClick={() => importFileInput.current?.click()}>{t("importData")}</button>
+                <input ref={importFileInput} type="file" accept=".json,application/json" hidden onChange={readPortableFile} />
                 <button className="button button-secondary" onClick={createBackup}>{t("backupDatabase")}</button>
               </div>
               {backupNotice && <p className="help-text">{backupNotice}</p>}
@@ -1030,6 +1084,11 @@ export default function App() {
         <p className="help-text">{t("correctionExplanation")}</p>
         <form className="stack-form" onSubmit={saveBatchCorrection}>
           <AmountField label={t("purchasePrice")} name="purchasePrice" value={correctionPrice} onChange={setCorrectionPrice} />
+          {correctedUnitPrice !== null && correctingBatch.ticketPriceCents !== null && correctedUnitPrice > 0 && correctedUnitPrice <= correctingBatch.ticketPriceCents &&
+            <div className="calc-preview"><span>{t("balanceAfterCorrection")}: <strong>{moneyText(
+              getSupplierBalanceCents(correctingBatch.agentId, data.supplierTransactions) +
+              (correctedUnitPrice * correctingBatch.quantity - correctingBatch.netPayableCents)
+            )}</strong></span></div>}
           <ModalActions onCancel={() => setCorrectingBatchId("")} cancel={t("cancel")} save={t("savePurchasePrice")} />
         </form>
       </Modal>}
@@ -1150,14 +1209,14 @@ function TransactionsTable({
   </tbody></table></div>;
 }
 
-function SupplierTable({ entries, language, canCorrect, onCorrect }: {
-  entries: SupplierTransaction[]; language: Language;
-  canCorrect: (id: string) => boolean; onCorrect: (id: string) => void;
+function SupplierTable({ entries, language, agent }: {
+  entries: SupplierTransaction[]; language: Language; agent: SupplierId;
 }) {
   const t = (key: string) => text(language, key);
-  if (!entries.length) return <Empty text={t("noAgentEntries")} />;
-  return <div className="table-wrap"><table className="data-table"><thead><tr><th>{t("date")}</th><th>{t("type")}</th><th>{t("quantity")}</th><th className="money">{t("grossValue")}</th><th className="money">{t("netPayable")}</th><th className="money">{t("amountReceived")}</th><th /></tr></thead><tbody>
-    {entries.map((entry) => <tr key={entry.id}><td>{entry.date}</td><td>{entry.kind === "tickets" ? t("ticketsReceived") : entry.kind === "payment" ? t("paymentsMade") : t("openingPayable")}</td><td>{entry.quantity || "—"}</td><td className="money">{moneyText(entry.grossValueCents)}</td><td className="money">{moneyText(entry.netPayableCents)}</td><td className="money">{moneyText(entry.amountPaidCents)}</td><td>{entry.kind === "tickets" && canCorrect(entry.id) && <button className="text-button" onClick={() => onCorrect(entry.id)}>{t("correctPurchasePrice")}</button>}</td></tr>)}
+  const rows = getSupplierLedger(agent, entries);
+  if (!rows.length) return <Empty text={t("noAgentEntries")} />;
+  return <div className="table-wrap"><table className="data-table"><thead><tr><th>{t("date")}</th><th>{t("type")}</th><th className="money">{t("payableAdded")}</th><th className="money">{t("paymentsMade")}</th><th className="money">{t("runningBalance")}</th></tr></thead><tbody>
+    {rows.map(({ entry, balanceCents }) => <tr key={entry.id}><td>{entry.date}</td><td>{entry.kind === "tickets" ? t("ticketsReceived") : entry.kind === "payment" ? t("paymentsMade") : t("openingPayable")}</td><td className="money">{entry.kind === "payment" ? "—" : moneyText(entry.netPayableCents)}</td><td className="money">{entry.kind === "payment" ? moneyText(entry.amountPaidCents) : "—"}</td><td className="money"><Status cents={balanceCents} language={language} /></td></tr>)}
   </tbody></table></div>;
 }
 

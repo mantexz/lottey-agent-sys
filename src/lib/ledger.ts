@@ -357,6 +357,28 @@ export function getSupplierBalanceCents(
     );
 }
 
+export function getSupplierAccountSummary(agentId: SupplierId, transactions: SupplierTransaction[]) {
+  const summary = { purchases: 0, opening: 0, paid: 0, balance: 0 };
+  for (const entry of transactions) {
+    if (entry.agentId !== agentId) continue;
+    if (entry.kind === "tickets") summary.purchases += entry.netPayableCents;
+    else if (entry.kind === "opening") summary.opening += entry.netPayableCents;
+    else if (entry.kind === "payment") summary.paid += entry.amountPaidCents;
+  }
+  summary.balance = summary.purchases + summary.opening - summary.paid;
+  return summary;
+}
+
+export function getSupplierLedger(agentId: SupplierId, transactions: SupplierTransaction[]) {
+  let balanceCents = 0;
+  return transactions.filter((entry) => entry.agentId === agentId)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    .map((entry) => {
+      balanceCents += entry.kind === "payment" ? -entry.amountPaidCents : entry.netPayableCents;
+      return { entry, balanceCents };
+    }).reverse();
+}
+
 function usedTicketAllocations(
   transactions: SellerTransaction[],
   excludedTransactionId?: string,

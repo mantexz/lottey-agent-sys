@@ -6,6 +6,11 @@ import initSqlJs, { type Database } from "sql.js";
 let database: Database;
 let databasePath = "";
 
+function showSaveDialog(options: Electron.SaveDialogOptions) {
+  const parent = BrowserWindow.getFocusedWindow();
+  return parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options);
+}
+
 function localDateStamp() {
   const date = new Date();
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -122,6 +127,15 @@ function createWindow() {
   });
 
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.session.on("will-download", (_event, item) => {
+    if (item.getFilename().startsWith("lottery-agent-data-") && item.getFilename().endsWith(".json")) {
+      item.setSaveDialogOptions({
+        title: "Export portable data",
+        defaultPath: path.join(app.getPath("documents"), item.getFilename()),
+        filters: [{ name: "Lottery Agent data", extensions: ["json"] }],
+      });
+    }
+  });
   if (process.env.VITE_DEV_SERVER_URL) {
     void window.loadURL(process.env.VITE_DEV_SERVER_URL);
   } else {
@@ -138,9 +152,9 @@ app.whenReady().then(async () => {
     ipcMain.handle("state:save", (_event, payload: unknown) => saveState(payload));
     ipcMain.handle("data:export", async (_event, contents: unknown) => {
       if (typeof contents !== "string" || contents.length > 10_000_000) throw new Error("Invalid export.");
-      const result = await dialog.showSaveDialog({
+      const result = await showSaveDialog({
         title: "Export portable data",
-        defaultPath: `lottery-agent-data-${localDateStamp()}.json`,
+        defaultPath: path.join(app.getPath("documents"), `lottery-agent-data-${localDateStamp()}.json`),
         filters: [{ name: "Lottery Agent data", extensions: ["json"] }],
       });
       if (result.canceled || !result.filePath) return null;
@@ -183,12 +197,15 @@ app.whenReady().then(async () => {
       await shell.openExternal(url.toString());
     });
     ipcMain.handle("database:backup", async () => {
-      const result = await dialog.showSaveDialog({
+      const result = await showSaveDialog({
         title: "Save a database backup",
-        defaultPath: `lottery-agent-backup-${localDateStamp()}.sqlite`,
+        defaultPath: path.join(app.getPath("documents"), `lottery-agent-backup-${localDateStamp()}.sqlite`),
         filters: [{ name: "SQLite database", extensions: ["sqlite"] }],
       });
       if (result.canceled || !result.filePath) return null;
+      if (path.resolve(result.filePath).toLowerCase() === path.resolve(databasePath).toLowerCase()) {
+        throw new Error("Choose a different location from the active database.");
+      }
       fs.copyFileSync(databasePath, result.filePath);
       return result.filePath;
     });

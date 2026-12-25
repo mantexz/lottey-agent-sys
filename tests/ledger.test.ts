@@ -11,6 +11,8 @@ import {
   getSellerBalanceCents,
   getSellerLedger,
   getSupplierBalanceCents,
+  getSupplierAccountSummary,
+  getSupplierLedger,
   isValidDateKey,
   normalizeAppData,
   parseLkrToCents,
@@ -136,6 +138,23 @@ describe("seller ledger calculations", () => {
 });
 
 describe("agent inventory and payable", () => {
+  it("deducts supplier payments from payable and shows the running balance", () => {
+    const data = createEmptyAppData();
+    data.supplierTransactions.push(ticketBatch("batch", "NLB", 1000, 250, "2026-12-24"));
+    data.supplierTransactions.push({
+      id: "payment", kind: "payment", agentId: "NLB", date: "2026-12-25", ticketPriceCents: null,
+      quantity: 0, commissionPerTicketCents: 0, grossValueCents: 0, netPayableCents: 0,
+      amountPaidCents: 200000, note: "", createdAt: "2026-12-25T08:00:00.000Z",
+    });
+    expect(getSupplierAccountSummary("NLB", data.supplierTransactions)).toEqual({
+      purchases: 3750000, opening: 0, paid: 200000, balance: 3550000,
+    });
+    expect(getSupplierLedger("NLB", data.supplierTransactions)[0].balanceCents).toBe(3550000);
+    const corrected = correctUnusedBatchPrice(data, "batch", 3150);
+    expect(getSupplierBalanceCents("NLB", corrected.supplierTransactions)).toBe(2950000);
+    expect(getSupplierBalanceCents("DLB", corrected.supplierTransactions)).toBe(0);
+  });
+
   it("corrects an unused batch cost and preserves already allocated batches", () => {
     const data = createEmptyAppData();
     data.supplierTransactions.push(ticketBatch("batch", "NLB", 1000, 250));
